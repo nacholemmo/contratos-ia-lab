@@ -180,7 +180,7 @@ Pasos:
    reducir a 1568 px de lado largo. Un documento puede ser varias fotos (frente y dorso).
 2. ✅ Esquema de extracción derivado de los modelos de core, sin los campos internos (ids)
    para que el LLM no los invente.
-3. Extracción estructurada del DNI (frente y dorso juntos) con evidencia por campo;
+3. ✅ Extracción estructurada del DNI (frente y dorso juntos) con evidencia por campo;
    validación con pydantic y reintento pasando el error al modelo.
 4. Verificación determinística de la evidencia: en un PDF, el fragmento tiene que aparecer
    en la página indicada; en una foto, sin capa de texto, decidir qué se verifica. Si no

@@ -627,3 +627,28 @@ El paso 6 se dividió en tres:
   - **Marca explícita, no heurística:** `clausulas` tiene valor por defecto y es un dato a extraer; un `numero_id` podría ser un dato real.
   - **El modelo derivado no copia los `field_validator`:** el LLM llena una forma simple y las reglas de dominio corren en `a_core`. Ese `ValidationError` es el que el paso 3 le devuelve al modelo para que reintente.
   - **La API no acepta `minLength` ni `minimum`:** el SDK de Python los saca del schema que manda y los valida del lado del cliente.
+
+### 2026-12-03 — Fase 4, paso 3: extracción estructurada del DNI
+- **Qué construí** (Claude, a pedido mío):
+  - `extractor/extraccion.py`:
+    - `extraer(documento, modelo, ...)` sirve para cualquier modelo de core. Las páginas van como imágenes numeradas, para que la evidencia cite la página. La capa de texto de un PDF va aparte y delimitada.
+    - La respuesta sale con el JSON Schema del esquema de extracción. Se valida con pydantic y con `a_core`. Si falla, se reintenta una vez: el modelo recibe su respuesta y la lista de errores. Si se agotan los intentos, `ExtraccionInvalida`.
+    - `extraer_dni` es `extraer` con el prompt del DNI (frente y dorso en páginas distintas).
+  - `llm.py`:
+    - `call_llm` acepta `history` y `output_schema`.
+    - `json_schema_de` arma el schema para la API: saca `format` y marca todos los campos como `required` (`_todo_obligatorio`).
+  - `settings.py`: timeout aparte para la extracción, de 120 s.
+  - CLI `extraer-dni`: sin `--run` solo estima. Con `--run` llama a la API, con el tope `--max-usd`, y compara cada campo con el ground truth.
+  - **Verificado:**
+    - `uv run pytest packages/extractor/tests/test_llm.py packages/extractor/tests/test_extraccion.py`: 35 passed.
+    - `extraer-dni --n 5 --run` con Haiku 5.5: 5 de 5 DNI en el primer intento y 9 de 9 campos correctos en los 5. Costo total: USD 0,0051, unos USD 0,001 por DNI.
+- **Qué aprendí:**
+  - **Las salidas estructuradas compilan el schema a una gramática, y tiene límites:** 24 campos opcionales y 16 con unión por pedido, además de un tope interno de tamaño. Un campo opcional que además es `X | null` multiplica los estados. Con 16 así, la compilación tardó 147 s y terminó en `400 Schema is too complex`.
+  - **Requerido y nullable dice lo mismo que opcional,** pero obliga al modelo a escribir el `null`. Para pydantic da igual, y el schema compila en 3,5 s. Un test controla que el DNI entre en los límites explícitos.
+  - **Sacar `format` no era la causa:** probé esa hipótesis sin el mensaje del error. Para diagnosticar hizo falta reproducir con un texto corto: un 400 de schema no cobra.
+  - **El primer pedido con un schema nuevo paga la compilación.** Después queda en caché 24 h, así que conviene no cambiar el schema por cosas cosméticas.
+- **Dudas abiertas:**
+  - El log de `call_llm` registra solo la clase del error, y eso escondió el "Schema is too complex". Sumar `status_code` y `request_id`, que no traen contenido del documento.
+  - `_sin_format` quedó, aunque no era la causa. Decidir si se saca o si queda para ganar margen ante el tope interno de la gramática.
+  - La evidencia todavía no se verifica (es el paso 4): que los campos coincidan no dice si los fragmentos citados existen.
+  - La estimación de la CLI (USD 0,0057, solo la entrada) quedó por encima del costo real con salida incluida. Revisar cómo calcula los tokens de las imágenes.

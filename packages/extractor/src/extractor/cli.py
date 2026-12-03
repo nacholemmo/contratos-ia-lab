@@ -14,6 +14,8 @@
   con separación por legajo. Gratis; necesita el extra `ml` (`uv sync --extra ml`).
 - `comparar-clasificadores`: paso 4 de la Fase 2, los 5 enfoques sobre el mismo conjunto de
   prueba, con F1 por clase y matriz de confusión. Lee las corridas guardadas: no gasta.
+- `extraer-dni`: paso 3 de la Fase 4, extrae los DNI del set fotografiado (frente y dorso) y
+  compara cada campo con el ground truth. Sin `--run` solo estima el costo.
 
 Uso (desde la raíz):
   uv run --package extractor llm-ping
@@ -27,9 +29,12 @@ Uso (desde la raíz):
   uv run --package extractor clasificar-few-shot --run      # corre si no supera --max-usd
   uv run --package extractor clasificar-vectores            # tfidf y embeddings
   uv run --package extractor comparar-clasificadores        # --detalle few-shot, tfidf, …
+  uv run --package extractor extraer-dni --n 5              # solo estima
+  uv run --package extractor extraer-dni --n 5 --run        # corre si no supera --max-usd
 """
 
 import argparse
+import io
 import json
 import logging
 from collections import Counter
@@ -39,7 +44,9 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from core.models import TipoDocumento
+from PIL import Image
+
+from core.models import DNI, TipoDocumento
 from extractor.benchmark import estimate_hybrid_usd, hybrid_modes, run_hybrid
 from extractor.classify import GARANTIA_V2, SYSTEM_ZERO_SHOT, SYSTEM_ZERO_SHOT_DEF
 from extractor.compare import (
@@ -52,6 +59,7 @@ from extractor.compare import (
     rules_run,
 )
 from extractor.compare import summarize as summarize_run
+from extractor.documento import cargar_documento
 from extractor.experiment import (
     Sample,
     estimate_usd,
@@ -61,9 +69,10 @@ from extractor.experiment import (
     summarize,
     summarize_all,
 )
+from extractor.extraccion import ExtraccionInvalida, extraer_dni
 from extractor.fewshot import build_system_few_shot, select_examples, without_examples
 from extractor.inputs import page_texts
-from extractor.llm import call_llm
+from extractor.llm import PRICES, LlmError, call_llm, cost_usd
 from extractor.metrics import confusion_matrix
 from extractor.rules import classify_by_rules
 from extractor.settings import Settings, make_client
@@ -438,6 +447,101 @@ def comparar_clasificadores(argv: list[str] | None = None) -> int:
         )
     )
     print(f"\nresultados (solo metadatos): {out}")
+    return 0
+
+
+
+# Estimación de tokens de una imagen según la guía de visión: ancho × alto / 750.
+PIXELES_POR_TOKEN = 750
+TOKENS_PROMPT_DNI = 1_500  # system + schema, aproximado
+TOKENS_SALIDA_DNI = 1_000  # JSON con evidencias + pensamiento con effort bajo
+CAMPOS_DNI = [c for c in DNI.model_fields if not c.endswith("_evidencia")]
+
+
+def _tokens_imagen(jpg: bytes) -> int:
+    ancho, alto = Image.open(io.BytesIO(jpg)).size
+    return ancho * alto // PIXELES_POR_TOKEN
+
+
+def _dnis_del_set(data: Path, n: int) -> list[tuple[str, list[tuple[str, bytes]], DNI]]:
+    """Los primeros `n` DNI del set fotografiado: (id, archivos en orden, ground truth)."""
+    dnis = []
+    for carpeta in sorted(p for p in data.iterdir() if p.name.isdigit()):
+        esperado = json.loads((carpeta / "esperado.json").read_text())
+        for doc in esperado["documentos"]:
+            if doc["tipo"] != TipoDocumento.DNI:
+                continue
+            archivos = [(f, (carpeta / "fotos" / f).read_bytes()) for f in doc["fotos"]]
+            verdad = DNI.model_validate_json((carpeta / "datos" / doc["datos"]).read_text())
+            dnis.append((f"{carpeta.name}/{doc['id']}", archivos, verdad))
+            if len(dnis) == n:
+                return dnis
+    return dnis
+
+
+def extraer_dni_cli(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="extraer-dni", description="Extrae DNI del set fotografiado y los compara."
+    )
+    parser.add_argument("--data", type=Path, default=Path("data/synthetic/fotografiado"))
+    parser.add_argument("--n", type=int, default=5, help="cantidad de DNI")
+    parser.add_argument("--run", action="store_true", help="hacer las llamadas (gasta saldo)")
+    parser.add_argument("--max-usd", type=Decimal, default=Decimal("0.05"), help="tope de gasto")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    settings = Settings()
+    model = settings.llm_model
+    dnis = _dnis_del_set(args.data, args.n)
+    documentos = [(id_, cargar_documento(archivos), verdad) for id_, archivos, verdad in dnis]
+
+    tokens_entrada = sum(
+        TOKENS_PROMPT_DNI + sum(_tokens_imagen(p.imagen) for p in doc.paginas)
+        for _, doc, _ in documentos
+    )
+    estimado = cost_usd(PRICES[model], tokens_entrada, TOKENS_SALIDA_DNI * len(documentos))
+    print(f"{len(documentos)} DNI, ~{tokens_entrada} tokens de entrada, ~USD {estimado:.4f}")
+    print("(sin contar reintentos: cada uno suma una llamada con el historial)")
+    if not args.run:
+        print("Solo estimación. Para correr: --run")
+        return 0
+    if estimado > args.max_usd:
+        print(f"Supera el tope de USD {args.max_usd}: no corro.")
+        return 1
+
+    client = make_client(settings, settings.llm_timeout_extraccion_s)
+    aciertos: Counter[str] = Counter()
+    presentes: Counter[str] = Counter()
+    total = Decimal(0)
+    fallidos = 0
+    for id_, doc, verdad in documentos:
+        try:
+            resultado = extraer_dni(doc, client, model=model)
+        except LlmError as error:
+            # Clave inválida, sin saldo o sin red: no tiene sentido seguir con los demás.
+            print(f"{id_}: falló la llamada ({error}). Gastado hasta acá: USD {total:.4f}")
+            return 1
+        except ExtraccionInvalida as error:
+            fallidos += 1
+            total += sum((u.cost_usd for u in error.usos), Decimal(0))
+            print(f"{id_}: inválido después de {len(error.usos)} intentos: {error.errores}")
+            continue
+        total += resultado.costo_usd
+        mal = []
+        for campo in CAMPOS_DNI:
+            esperado_, obtenido = getattr(verdad, campo), getattr(resultado.datos, campo)
+            presentes[campo] += 1
+            if obtenido == esperado_:
+                aciertos[campo] += 1
+            else:
+                mal.append(campo)
+        # Solo los nombres de los campos que fallaron, no sus valores (aunque sean sintéticos).
+        print(f"{id_}: intentos={resultado.intentos} usd={resultado.costo_usd:.5f} mal={mal}")
+
+    print(f"\nDNI inválidos: {fallidos}/{len(documentos)} · costo total USD {total:.4f}")
+    print(f"{'campo':<20} aciertos")
+    for campo in CAMPOS_DNI:
+        print(f"{campo:<20} {aciertos[campo]}/{presentes[campo]}")
     return 0
 
 

@@ -4,6 +4,8 @@ Sin red: un cliente falso devuelve respuestas armadas a mano. El único test que
 real está marcado `network` y `slow` (no corre por defecto).
 """
 
+import datetime
+import json
 import logging
 from decimal import Decimal
 from types import SimpleNamespace
@@ -11,8 +13,19 @@ from types import SimpleNamespace
 import anthropic
 import httpx2
 import pytest
+from pydantic import BaseModel
 
-from extractor.llm import PRICES, LlmError, LlmRefusal, Price, call_llm, cost_usd
+from core.models import DNI
+from extractor.esquema import esquema_extraccion
+from extractor.llm import (
+    PRICES,
+    LlmError,
+    LlmRefusal,
+    Price,
+    call_llm,
+    cost_usd,
+    json_schema_de,
+)
 
 HAIKU = "claude-haiku-5-5"
 # Texto que no debe aparecer nunca en un log.
@@ -175,3 +188,90 @@ def test_llamada_real_a_haiku():
     assert response.text.strip()
     assert response.usage.input_tokens > 0
     assert Decimal(0) < response.usage.cost_usd < Decimal("0.001")
+
+
+# --- schema para salidas estructuradas -----------------------------------------------------
+
+
+class ConFormatos(BaseModel):
+    format: str  # un campo que se llama "format" no se toca
+    vence: datetime.date | None = None
+
+
+def test_el_schema_no_manda_format():
+    schema = json_schema_de(esquema_extraccion(DNI))
+    assert '"format"' not in json.dumps(schema)
+
+
+def test_el_format_pasa_a_la_descripcion():
+    schema = json_schema_de(ConFormatos)
+    fecha = next(s for s in schema["properties"]["vence"]["anyOf"] if s["type"] == "string")
+    assert "format" not in fecha
+    assert "{format: date}" in fecha["description"]
+
+
+class Interno(BaseModel):
+    texto: str
+    nota: str | None = None
+
+
+class Anidado(BaseModel):
+    nombre: str | None = None
+    uno: Interno | None = None
+    varios: list[Interno] = []
+
+
+def _objetos(nodo):
+    """Todos los nodos del schema que son objetos con `properties`, a cualquier profundidad."""
+    if isinstance(nodo, list):
+        for x in nodo:
+            yield from _objetos(x)
+    elif isinstance(nodo, dict):
+        if "properties" in nodo:
+            yield nodo
+        for valor in nodo.values():
+            yield from _objetos(valor)
+
+
+@pytest.mark.parametrize("modelo", [esquema_extraccion(DNI), Anidado])
+def test_todos_los_campos_son_required(modelo):
+    schema = json_schema_de(modelo)
+    objetos = list(_objetos(schema))
+    assert objetos
+    for objeto in objetos:
+        assert sorted(objeto["required"]) == sorted(objeto["properties"])
+
+
+def test_el_schema_del_dni_entra_en_los_limites_explicitos():
+    # Límites de la API: 24 parámetros opcionales y 16 con unión (anyOf o type en lista).
+    schema = json_schema_de(esquema_extraccion(DNI))
+    objetos = list(_objetos(schema))
+    opcionales = sum(len(set(o["properties"]) - set(o.get("required", []))) for o in objetos)
+    uniones = sum(
+        1
+        for o in objetos
+        for p in o["properties"].values()
+        if "anyOf" in p or isinstance(p.get("type"), list)
+    )
+    assert opcionales == 0
+    assert uniones <= 16
+
+
+def test_required_no_saca_el_null():
+    # Requerido no es lo mismo que no-nullable: el modelo puede seguir respondiendo null.
+    schema = json_schema_de(Anidado)
+    tipos = [s.get("type") for s in schema["properties"]["nombre"]["anyOf"]]
+    assert "null" in tipos
+
+
+def test_la_respuesta_con_nulls_explicitos_valida():
+    esquema = esquema_extraccion(DNI)
+    campos = {nombre: None for nombre in esquema.model_fields}
+    campos |= {"numero": "30123456", "apellido": "PEREZ"}
+    assert esquema.model_validate_json(json.dumps(campos)).nombre is None
+
+
+def test_un_campo_llamado_format_se_conserva():
+    schema = json_schema_de(ConFormatos)
+    assert schema["properties"]["format"]["type"] == "string"
+    assert "format" in schema["required"]
