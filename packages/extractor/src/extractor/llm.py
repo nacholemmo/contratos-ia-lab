@@ -116,9 +116,9 @@ def call_llm(
         )
     except anthropic.APIError as e:
         latency = time.perf_counter() - start
-        # Solo el tipo de error: el mensaje de la API podría citar parte del documento.
-        logger.error("llm error model=%s error=%s latency=%.2fs", model, type(e).__name__, latency)
-        raise LlmError(type(e).__name__) from e
+        resumen = _resumen_error(e)
+        logger.error("llm error model=%s %s latency=%.2fs", model, resumen, latency)
+        raise LlmError(resumen) from e
     latency = time.perf_counter() - start
 
     usage = LlmUsage(
@@ -148,6 +148,57 @@ def call_llm(
 
     text = "".join(block.text for block in response.content if block.type == "text")
     return LlmResponse(text=text, usage=usage)
+
+
+def _resumen_error(e: anthropic.APIError) -> str:
+    """Una línea para el log y para `LlmError`, sin contenido del documento.
+
+    Los campos estructurados del SDK son seguros: la clase del error, y en los errores
+    HTTP (`APIStatusError`) el código, el tipo de la API y el `request_id`. El mensaje
+    libre de la API pasa solo si `_mensaje_seguro` lo deja.
+    """
+    partes = [f"error={type(e).__name__}"]
+    if isinstance(e, anthropic.APIStatusError):
+        partes += [f"status={e.status_code}", f"type={e.type}", f"request_id={e.request_id}"]
+        detalle = _mensaje_seguro(e)
+        if detalle is not None:
+            partes.append(f"detalle={detalle!r}")
+    return " ".join(partes)
+
+
+def _mensaje_seguro(e: anthropic.APIStatusError) -> str | None:
+    """El mensaje de la API si se puede loguear sin riesgo de filtrar el documento; si no, None.
+
+    El mensaje crudo está en `e.body`, un dict como
+    `{"type": "error", "error": {"type": "invalid_request_error", "message": "..."}}`
+    (o None si la respuesta no era JSON). No usar `str(e)`: incluye el body entero.
+    """
+    body = e.body if isinstance(e.body, dict) else {}
+    error = body.get("error")
+    mensaje = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(mensaje, str):
+        return None
+    # Errores que no hablan del pedido (cuota, auth, caídas): su mensaje no puede citarlo.
+    if e.type in _TIPOS_SIN_CONTENIDO:
+        return mensaje
+    # En un invalid_request_error el mensaje sí puede citar el contenido: solo los conocidos.
+    if mensaje.startswith(_MENSAJES_SEGUROS):
+        return mensaje
+    return None
+
+
+# Tipos de error de la API cuyo mensaje es genérico y no depende de lo que se mandó.
+_TIPOS_SIN_CONTENIDO = frozenset(
+    {
+        "authentication_error",
+        "permission_error",
+        "rate_limit_error",
+        "api_error",
+        "overloaded_error",
+    }
+)
+# Prefijos de invalid_request_error revisados a mano: hablan del schema, no del documento.
+_MENSAJES_SEGUROS = ("Schema is too complex",)
 
 
 def json_schema_de(modelo: type[BaseModel]) -> dict[str, Any]:

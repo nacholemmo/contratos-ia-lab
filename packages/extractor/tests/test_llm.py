@@ -170,6 +170,71 @@ def test_error_de_api_se_traduce_y_se_loguea_sin_contenido(caplog):
     assert SECRETO not in str(excinfo.value)
 
 
+def status_error(
+    mensaje: str, status: int = 400, tipo: str = "invalid_request_error"
+) -> anthropic.APIStatusError:
+    """Un error HTTP como lo arma el SDK: el mensaje crudo vive en `body`."""
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(status, request=request, headers={"request-id": "req_abc123"})
+    body = {"type": "error", "error": {"type": tipo, "message": mensaje}}
+    cls = anthropic.BadRequestError if status == 400 else anthropic.InternalServerError
+    return cls(message=f"Error code: {status} - {body}", response=response, body=body)
+
+
+def test_error_http_loguea_status_tipo_y_request_id(caplog):
+    client = fake_client(error=status_error(SECRETO))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(LlmError) as excinfo:
+        call_llm(client, system="s", content="c", model=HAIKU)
+
+    for esperado in ("BadRequestError", "status=400", "type=invalid_request_error", "req_abc123"):
+        assert esperado in caplog.text
+        assert esperado in str(excinfo.value)
+
+
+def test_error_http_no_loguea_un_mensaje_que_cita_el_documento(caplog):
+    mensaje = f"messages.0.content: texto inválido cerca de '{SECRETO}'"
+    client = fake_client(error=status_error(mensaje))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(LlmError) as excinfo:
+        call_llm(client, system="s", content=SECRETO, model=HAIKU)
+
+    assert SECRETO not in caplog.text
+    assert SECRETO not in str(excinfo.value)
+
+
+def test_error_de_schema_demasiado_complejo_queda_en_el_log(caplog):
+    # El caso que motivó el cambio: con solo la clase del error, este 400 era indistinguible.
+    client = fake_client(error=status_error("Schema is too complex for compilation"))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(LlmError):
+        call_llm(client, system="s", content="c", model=HAIKU)
+
+    assert "Schema is too complex" in caplog.text
+
+
+def test_error_sin_relacion_con_el_pedido_loguea_su_mensaje(caplog):
+    client = fake_client(error=status_error("Overloaded", status=529, tipo="overloaded_error"))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(LlmError):
+        call_llm(client, system="s", content="c", model=HAIKU)
+
+    assert "detalle='Overloaded'" in caplog.text
+
+
+def test_error_http_sin_body_json_no_rompe(caplog):
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(502, request=request, text="<html>Bad Gateway</html>")
+    error = anthropic.InternalServerError(message="502", response=response, body=None)
+    client = fake_client(error=error)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(LlmError):
+        call_llm(client, system="s", content="c", model=HAIKU)
+
+    assert "status=502" in caplog.text
+    assert "request_id=None" in caplog.text
+
+
 # --- llamada real -------------------------------------------------------------------------
 
 
@@ -266,7 +331,7 @@ def test_required_no_saca_el_null():
 
 def test_la_respuesta_con_nulls_explicitos_valida():
     esquema = esquema_extraccion(DNI)
-    campos = {nombre: None for nombre in esquema.model_fields}
+    campos = dict.fromkeys(esquema.model_fields)
     campos |= {"numero": "30123456", "apellido": "PEREZ"}
     assert esquema.model_validate_json(json.dumps(campos)).nombre is None
 

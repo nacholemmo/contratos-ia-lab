@@ -652,3 +652,15 @@ El paso 6 se dividió en tres:
   - `_sin_format` quedó, aunque no era la causa. Decidir si se saca o si queda para ganar margen ante el tope interno de la gramática.
   - La evidencia todavía no se verifica (es el paso 4): que los campos coincidan no dice si los fragmentos citados existen.
   - La estimación de la CLI (USD 0,0057, solo la entrada) quedó por encima del costo real con salida incluida. Revisar cómo calcula los tokens de las imágenes.
+
+### 2026-12-06 — Fase 4: log de errores de `call_llm` con diagnóstico
+- **Qué construí** (Claude, a pedido mío):
+  - `llm._resumen_error` arma una línea para el log y para `LlmError` con la clase del error y, en los errores HTTP, `status`, `type` y `request_id`. Son campos estructurados del SDK y no traen contenido.
+  - `llm._mensaje_seguro` deja pasar el mensaje libre de la API en dos casos:
+    - si el tipo de error no depende del pedido (cuota, autenticación, caídas);
+    - si empieza con un prefijo revisado a mano (`"Schema is too complex"`).
+  - Cualquier otro `invalid_request_error` se loguea sin mensaje.
+  - Cierra la duda abierta del paso 3.
+- **Qué aprendí:**
+  - **`str(e)` de un `APIStatusError` incluye el body entero:** el log no puede interpolar la excepción.
+  - **Lista permitida antes que truncar:** un DNI entra en 40 caracteres, así que recortar el mensaje no lo protege. Un mensaje nuevo queda oculto hasta que alguien lo revise y lo sume. Es la falla segura.

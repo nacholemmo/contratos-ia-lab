@@ -450,7 +450,6 @@ def comparar_clasificadores(argv: list[str] | None = None) -> int:
     return 0
 
 
-
 # Estimación de tokens de una imagen según la guía de visión: ancho × alto / 750.
 PIXELES_POR_TOKEN = 750
 TOKENS_PROMPT_DNI = 1_500  # system + schema, aproximado
