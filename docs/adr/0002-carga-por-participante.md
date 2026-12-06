@@ -181,7 +181,7 @@ Las decisiones abiertas del ADR 0001, con la numeración nueva:
 
 | Decisión | Fase |
 |---|---|
-| Qué se verifica de la evidencia en una foto | 4 (sin cambios) |
+| Qué se verifica de la evidencia en una foto | 4: resuelta en el paso 4 (la página existe y el valor está en su cita; si no, el dato queda "no verificable") |
 | Agregar un valor a un enum del export: ¿cambio menor o mayor? | 8 |
 | La evidencia en el export: no, o solo la referencia al documento | 8 |
 | Cómo devuelve fotos `generate_synthetic_legajo` | 11 |

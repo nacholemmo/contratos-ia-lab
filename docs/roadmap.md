@@ -234,7 +234,7 @@ Pasos:
    para que el LLM no los invente.
 3. ✅ Extracción estructurada del DNI (frente y dorso juntos) con evidencia por campo;
    validación con pydantic y reintento pasando el error al modelo.
-4. Verificación determinística de la evidencia:
+4. ✅ Verificación determinística de la evidencia:
    - en un PDF, el fragmento tiene que aparecer en la página indicada;
    - en una foto, que no tiene capa de texto, hay que decidir qué se verifica.
    Si no se verifica, el dato queda con una advertencia.

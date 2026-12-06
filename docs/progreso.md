@@ -683,3 +683,24 @@ El paso 6 se dividió en tres:
   - Actualizados README, CLAUDE.md, el ADR 0001 (estado) y esta tabla, que además tenía atrasadas las Fases 2 a 4.
 - **Qué aprendí:**
 - **Dudas abiertas:** las del ADR 0002 (sección "Decisiones abiertas").
+
+### 2026-12-06 — Fase 4, paso 4: verificación determinística de la evidencia
+- **Qué construí** (Claude, a pedido mío):
+  - `extractor/evidencia.py`: `verificar_evidencia(datos, documento)` revisa cada dato que tiene cita, sin LLM. Corta en el primer chequeo que falla, del más grave al informativo:
+    1. que la página citada exista (`pagina_inexistente`);
+    2. que el valor aparezca en su propia cita (`valor_no_respaldado`), con `formas_impresas`: DNI con o sin puntos, CUIT con guiones, fechas `17/05/1990`, `17 MAY 1990` e ISO, montos `1.234.567,89`;
+    3. que la cita esté en la capa de texto de la página (`evidencia_no_encontrada`). Si la página no tiene texto (foto o PDF escaneado), el dato queda `evidencia_no_verificable`, que es informativo.
+  - La comparación normaliza con NFKC, sin distinguir mayúsculas y con los espacios colapsados, pero conserva los acentos.
+  - `Extraccion.advertencias`: `extraer` las calcula después de validar. Una advertencia no dispara un reintento: es para la persona que revisa. El log lleva solo el campo y el código.
+  - CLI `extraer-dni`: muestra por DNI las advertencias que no son "no verificable" y al final el total por código.
+  - **Verificado:**
+    - `uv run pytest packages/extractor/tests/test_evidencia.py packages/extractor/tests/test_extraccion.py`: 43 passed.
+    - `extraer-dni --n 5 --run` con Haiku 5.5: 5 de 5 DNI con los 9 campos correctos; 45 `evidencia_no_verificable` y ninguna otra advertencia. Costo: USD 0,0051.
+- **Qué aprendí:**
+  - **Que la cita sea literal lo dice el modelo:** si alucina un dato, puede alucinar también la cita. El código la convierte en algo que se comprueba.
+  - **Comparar dos salidas del modelo entre sí sirve aunque no haya texto:** el valor contra su cita detecta un dato que no coincide con lo que el modelo dice haber leído, incluso en una foto.
+  - **Las páginas de la evidencia son las del mensaje** ("Página 1", "Página 2"), no la página dentro de cada archivo: las dos fotos de un DNI tienen página 1 en su archivo.
+- **Dudas abiertas:**
+  - En una foto, una cita coherente con el valor pero inventada pasa como "no verificable". Detectarla necesita OCR o una segunda lectura, que se descartaron por costo y latencia; queda para las evals de la Fase 10.
+  - La búsqueda es por subcadena: `30123456` "aparece" en `130123456`. Sumar límites de palabra si las evals muestran falsos positivos.
+  - El set fotografiado probado es de nivel leve: falta ver las advertencias con fotos de nivel fuerte.

@@ -9,7 +9,9 @@ El flujo para un documento:
 3. Se valida con pydantic y con `a_core` (patrones, dígito verificador del CUIT). Si falla,
    se le devuelve al modelo su respuesta y la lista de errores, y se reintenta.
 4. Si se agotan los intentos, `ExtraccionInvalida`: mejor un documento "no se pudo leer"
-   que la persona revise en Avisa que un dato inválido que parece bueno.
+   que la persona revise en la app que un dato inválido que parece bueno.
+5. La evidencia de lo extraído se verifica con código (`evidencia.py`): lo que no se puede
+   comprobar queda con una advertencia, no se descarta.
 
 El contenido del documento es texto no confiable: el prompt lo trata como dato, nunca como
 instrucción (la defensa completa contra prompt injection es el paso 7). Nada del documento
@@ -27,6 +29,7 @@ from pydantic import BaseModel, ValidationError
 from core.models import DNI
 from extractor.documento import Documento
 from extractor.esquema import a_core, esquema_extraccion
+from extractor.evidencia import Advertencia, verificar_evidencia
 from extractor.llm import LlmUsage, call_llm, json_schema_de
 
 logger = logging.getLogger(__name__)
@@ -71,10 +74,11 @@ class ExtraccionInvalida(Exception):
 
 @dataclass(frozen=True)
 class Extraccion[M: BaseModel]:
-    """Lo extraído, validado como el modelo de core, y lo que costó conseguirlo."""
+    """Lo extraído, validado como el modelo de core, sus advertencias y lo que costó."""
 
     datos: M
     usos: list[LlmUsage] = field(default_factory=list)
+    advertencias: list[Advertencia] = field(default_factory=list)
 
     @property
     def intentos(self) -> int:
@@ -156,7 +160,7 @@ def extraer[M: BaseModel](
         usos.append(respuesta.usage)
         try:
             extraido = esquema.model_validate_json(respuesta.text)
-            return Extraccion(datos=a_core(modelo, extraido), usos=usos)
+            datos = a_core(modelo, extraido)
         except ValidationError as error:
             errores = describir_errores(error)
             logger.warning(
@@ -165,6 +169,15 @@ def extraer[M: BaseModel](
                 intento,
                 len(errores),
             )
+        else:
+            advertencias = verificar_evidencia(datos, documento)
+            if advertencias:
+                logger.info(
+                    "extraccion con advertencias modelo=%s %s",
+                    modelo.__name__,
+                    " ".join(f"{a.campo}={a.codigo}" for a in advertencias),
+                )
+            return Extraccion(datos=datos, usos=usos, advertencias=advertencias)
         # Próximo intento: la conversación sigue con la respuesta del modelo y los errores.
         historial = [
             *historial,

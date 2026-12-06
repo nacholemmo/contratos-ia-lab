@@ -20,6 +20,7 @@ from pydantic import ValidationError
 
 from core.models import DNI
 from extractor.documento import Documento, Pagina, cargar_documento
+from extractor.evidencia import CodigoAdvertencia
 from extractor.extraccion import (
     MAX_INTENTOS,
     SYSTEM_DNI,
@@ -121,6 +122,25 @@ def test_extrae_el_dni_en_un_intento():
     assert resultado.datos.sexo is None  # no vino: null, no inventado
     assert resultado.intentos == 1
     assert resultado.costo_usd == Decimal("0.00065")
+
+
+def test_la_extraccion_sale_con_las_advertencias_de_evidencia():
+    # Dorso con capa de texto que no trae el domicilio citado; el frente es una foto.
+    client = cliente(dni_json())
+    resultado = extraer_dni(documento(texto_pdf="Domicilio: otro"), client, model=HAIKU)
+    assert [(a.campo, a.codigo) for a in resultado.advertencias] == [
+        ("numero", CodigoAdvertencia.EVIDENCIA_NO_VERIFICABLE),
+        ("apellido", CodigoAdvertencia.EVIDENCIA_NO_VERIFICABLE),
+        ("domicilio", CodigoAdvertencia.EVIDENCIA_NO_ENCONTRADA),
+    ]
+
+
+def test_las_advertencias_no_hacen_reintentar():
+    # Una evidencia que no se verifica es para que la revise una persona, no un error del modelo.
+    client = cliente(dni_json(numero_evidencia={"texto": "otro", "pagina": 1}))
+    resultado = extraer_dni(documento(), client, model=HAIKU)
+    assert resultado.intentos == 1
+    assert resultado.advertencias[0].codigo == CodigoAdvertencia.VALOR_NO_RESPALDADO
 
 
 def test_pide_salida_estructurada_con_el_esquema_del_dni():

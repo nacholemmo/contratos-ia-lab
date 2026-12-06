@@ -14,8 +14,9 @@
   con separación por legajo. Gratis; necesita el extra `ml` (`uv sync --extra ml`).
 - `comparar-clasificadores`: paso 4 de la Fase 2, los 5 enfoques sobre el mismo conjunto de
   prueba, con F1 por clase y matriz de confusión. Lee las corridas guardadas: no gasta.
-- `extraer-dni`: paso 3 de la Fase 4, extrae los DNI del set fotografiado (frente y dorso) y
-  compara cada campo con el ground truth. Sin `--run` solo estima el costo.
+- `extraer-dni`: pasos 3 y 4 de la Fase 4, extrae los DNI del set fotografiado (frente y
+  dorso), compara cada campo con el ground truth y cuenta las advertencias de evidencia. Sin
+  `--run` solo estima el costo.
 
 Uso (desde la raíz):
   uv run --package extractor llm-ping
@@ -60,6 +61,7 @@ from extractor.compare import (
 )
 from extractor.compare import summarize as summarize_run
 from extractor.documento import cargar_documento
+from extractor.evidencia import CodigoAdvertencia
 from extractor.experiment import (
     Sample,
     estimate_usd,
@@ -511,6 +513,7 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
     client = make_client(settings, settings.llm_timeout_extraccion_s)
     aciertos: Counter[str] = Counter()
     presentes: Counter[str] = Counter()
+    por_codigo: Counter[str] = Counter()
     total = Decimal(0)
     fallidos = 0
     for id_, doc, verdad in documentos:
@@ -534,13 +537,26 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
                 aciertos[campo] += 1
             else:
                 mal.append(campo)
+        por_codigo.update(a.codigo for a in resultado.advertencias)
+        # Los campos que no verifican y no son solo "foto sin texto": lo que vale mirar.
+        dudosos = [
+            f"{a.campo}={a.codigo}"
+            for a in resultado.advertencias
+            if a.codigo != CodigoAdvertencia.EVIDENCIA_NO_VERIFICABLE
+        ]
         # Solo los nombres de los campos que fallaron, no sus valores (aunque sean sintéticos).
-        print(f"{id_}: intentos={resultado.intentos} usd={resultado.costo_usd:.5f} mal={mal}")
+        print(
+            f"{id_}: intentos={resultado.intentos} usd={resultado.costo_usd:.5f} mal={mal}"
+            f" evidencia={dudosos}"
+        )
 
     print(f"\nDNI inválidos: {fallidos}/{len(documentos)} · costo total USD {total:.4f}")
     print(f"{'campo':<20} aciertos")
     for campo in CAMPOS_DNI:
         print(f"{campo:<20} {aciertos[campo]}/{presentes[campo]}")
+    print(f"\n{'advertencia de evidencia':<28} cantidad")
+    for codigo in CodigoAdvertencia:
+        print(f"{codigo:<28} {por_codigo[codigo]}")
     return 0
 
 
