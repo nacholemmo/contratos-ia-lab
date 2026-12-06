@@ -1,18 +1,39 @@
 # Roadmap — contratos-ia-lab
 
-Alcance desde el 2026-11-07 ([ADR 0001](adr/0001-reenfoque-a-legajos.md)): este repo es el
-**servicio de IA sin estado que arma legajos de alquiler a partir de fotos**. Entran fotos o
-PDFs desordenados (DNI en frente y dorso, recibos, garantías y, al cierre, contrato y
-seguro) y sale un **legajo sugerido**: documentos agrupados y asignados a cada persona y
-rol, datos con evidencia, faltantes según los requisitos y alertas de cruces. Una persona
-lo confirma en Avisa, y lo confirmado se exporta en un formato versionado que puede
-importar otro sistema.
+Alcance desde el 2026-12-06 ([ADR 0002](adr/0002-carga-por-participante.md), que ajusta el
+[ADR 0001](adr/0001-reenfoque-a-legajos.md)): este repo es el **servicio de IA sin estado
+que arma legajos de alquiler a partir de fotos**.
 
-Historia del alcance: el 2026-10-18, servicio de IA del módulo Alquileres de Avisa
-(contratos); el 2026-10-22, interfaz MCP, agente con LangGraph y repo público.
+La app que lo consume es **Legajos** (Angular y Supabase); también puede usarlo el backend
+de Avisa. Esa app le manda a cada participante un **link con su checklist**, y cada persona
+sube cada documento **en su lugar** ("Dorso del DNI", "Recibo 1").
 
-Calendario: nov. Fases 2 y 3 · dic. Fases 4 y 5 · ene. Fase 6 · feb. Fases 7 y 8 ·
-mar. Fases 9 y 10 · después, la fase opcional.
+El procesamiento es **incremental**:
+- Con cada documento, el servicio:
+  - chequea la calidad en 1 a 2 s;
+  - verifica que sea lo que se pidió en ese lugar;
+  - extrae los datos con evidencia.
+- Con los datos ya extraídos, recalcula los **cruces y los faltantes**.
+
+La app guarda todo y una persona lo confirma. Lo confirmado se exporta en un formato
+versionado.
+
+La **carga mezclada** (fotos desordenadas que sube el administrador, ADR 0001) sigue
+existiendo como camino secundario.
+
+Historia del alcance:
+- **2026-10-18:** servicio de IA del módulo Alquileres de Avisa (contratos).
+- **2026-10-22:** interfaz MCP, agente con LangGraph y repo público.
+- **2026-11-07:** legajos a partir de fotos (ADR 0001).
+- **2026-12-06:** carga por participante y procesamiento incremental (ADR 0002).
+
+Calendario:
+- **Diciembre:** Fase 4.
+- **Enero:** Fases 5, 6 y 7.
+- **Febrero:** Fases 8 y 9.
+- **Marzo:** Fases 10 y 11.
+- **Abril:** Fases 12 y 13.
+- **Después:** el camino secundario y la fase opcional.
 
 Recursos: [Scrimba] = AI Engineer Path de Scrimba · [Path] = Path autodidacta: AI Engineer.
 
@@ -21,48 +42,77 @@ Recursos: [Scrimba] = AI Engineer Path de Scrimba · [Path] = Path autodidacta: 
   caución) del inquilino y de los garantes. La inmobiliaria manda el alquiler propuesto y
   el servicio calcula la relación alquiler/ingresos. **Es la prioridad.**
 - **Etapa 2, cierre:** se suman el contrato y el seguro, cruzados contra el legajo.
-El motor es el mismo para las dos; cambian los requisitos y los cruces.
+
+El motor es el mismo para las dos; cambian el checklist y los cruces.
+
+## Cómo entran los documentos
+- **Por lugar (camino principal):** cada foto llega con su participante, su rol y su ítem
+  del checklist. La asignación viene dada por el link. El servicio verifica que la foto
+  corresponda al ítem, y no la agrupa ni la asigna.
+- **Mezclada (camino secundario):** el administrador sube fotos desordenadas. El servicio
+  las reparte en lugares (clasifica, agrupa y asigna) y desde ahí sigue el camino
+  principal.
 
 ## Principios del servicio
 - **Sin estado:** no guarda documentos ni su contenido, tampoco en logs. Entran fotos, sale
-  un legajo sugerido, y no queda nada (tampoco lo que se bajó de una URL).
+  un resultado sugerido, y no queda nada (tampoco lo que se bajó de una URL).
+- **Incremental sin guardar estado:** cada documento se procesa solo. Los cruces y los
+  faltantes son funciones puras sobre los datos extraídos que la app reenvía en cada
+  llamada. Procesar los documentos de a uno, en cualquier orden, da lo mismo que
+  procesarlos todos juntos.
+- **Rápido donde la persona espera:** el chequeo de calidad responde en 1 a 2 s con código
+  local. El LLM interviene solo si queda en duda.
 - **Datos sugeridos:** todo lo extraído es una sugerencia con evidencia (fragmento, foto o
-  página). La confirmación la hace una persona en Avisa.
+  página). La confirmación la hace una persona en la app que consume el servicio.
 - **Documentos no confiables:** el texto de un documento es dato, nunca instrucción
   (prompt injection).
 - **Cruces y cuentas con código:** las alertas, los faltantes y la relación
   alquiler/ingresos los calcula código determinístico sobre los datos extraídos. El LLM
   extrae; no compara ni calcula.
-- **Referencias controladas:** los documentos llegan por ruta (dentro de una carpeta
-  permitida) o por URL firmada de un host permitido; nada más.
+- **Referencias controladas:** los documentos llegan en el pedido, por ruta (dentro de una
+  carpeta permitida) o por URL firmada de un host permitido; nada más.
 - **Sintético y marcado:** el repo solo tiene datos sintéticos (Ley 25.326) y todo lo
   generado viene marcado como sintético.
-- **Determinismo donde se puede:** el generador no usa LLM; con la misma semilla sale el
-  mismo legajo.
+- **Determinismo donde se puede:** el generador no usa LLM. Con la misma semilla sale el
+  mismo legajo, y un modo nuevo no cambia los bytes de los existentes.
 
 ## Fuera de este repo
-En Avisa: base de datos, multi-tenant, usuarios y login, y la revisión y confirmación del
-legajo. Fuera del producto (ADR 0001): aumentos, calendario de vencimientos, cartera,
-avisos, cobranza, liquidaciones y asistente sobre la cartera; si existen, serán otra app
-que importa el `LegajoExport`. El fine-tuning también queda afuera por ahora.
+En la app que consume el servicio (Legajos o Avisa) quedan:
+- la base de datos, el multi-tenant, los usuarios y el login;
+- los links por participante;
+- el almacenamiento de los documentos y de los datos extraídos;
+- la revisión y la confirmación del legajo.
+
+Fuera del producto (ADR 0001): aumentos, calendario de vencimientos, cartera, avisos,
+cobranza, liquidaciones y asistente sobre la cartera. Si existen, serán otra app que
+importa el `LegajoExport`. El fine-tuning también queda afuera por ahora.
 
 RAG: no hace falta para extraer ni para armar el legajo, porque cada documento entra
 entero en el contexto. El RAG sobre normativa queda como fase opcional al final.
 
 ## Paquetes
-- `packages/core` — modelos pydantic: documentos, legajo sugerido, export y ground truth.
-- `packages/synthetic` — generador de legajos (en PDF y fotografiados) y de contratos.
-- `packages/extractor` — clasificación y extracción por documento.
-- `packages/legajo` — armado: calidad de foto, agrupación, asignación, cruces y checklist.
-- `packages/evals` — evaluaciones contra el generador.
-- `packages/mcp` — servidor MCP: la interfaz para Avisa y para Claude.
-- `packages/agent` — agente con LangGraph, cliente del servidor MCP.
-- `packages/normativa` — RAG sobre el Código Civil y el DNU 70/2023 (opcional).
-- `schemas/` — JSON Schema publicados y versionados: `legajo.v1.json` (el sugerido) y
-  `legajo-export.v1.json` (el confirmado), con su documentación y ejemplos.
+- `packages/core`: modelos pydantic (documentos, checklist, legajo sugerido, export y
+  ground truth).
+- `packages/synthetic`: generador de legajos (en PDF, fotografiados y por lugar) y de
+  contratos.
+- `packages/extractor`: un documento por vez (calidad de foto, verificación del lugar,
+  clasificación y extracción).
+- `packages/legajo`:
+  - cruces, faltantes y relación alquiler/ingresos, como funciones puras;
+  - agrupación y asignación de la carga mezclada (camino secundario).
+- `packages/evals`: evaluaciones contra el generador.
+- `packages/api`: API HTTP mínima para la Edge Function de Legajos.
+- `packages/mcp`: servidor MCP con las mismas funciones, para Claude y el backend de Avisa.
+- `packages/agent`: agente con LangGraph, cliente del servidor MCP (camino secundario).
+- `packages/normativa`: RAG sobre el Código Civil y el DNU 70/2023 (opcional).
+- `schemas/`: JSON Schema publicados y versionados:
+  - `legajo.v1.json`, el legajo sugerido;
+  - `legajo-export.v1.json`, el legajo confirmado;
+  - los contratos de la API.
 
-`core`, `synthetic`, `extractor`, `legajo` y `evals` forman el servicio sin estado.
-`agent` y `normativa` lo consumen; el servicio no depende de ellos.
+`core`, `synthetic`, `extractor`, `legajo` y `evals` forman el servicio sin estado. `api` y
+`mcp` son dos puertas a las mismas funciones. `agent` y `normativa` lo consumen; el
+servicio no depende de ellos.
 
 ## Fase 0 — Setup del laboratorio ✅
 Objetivo: monorepo listo para trabajar.
@@ -122,7 +172,7 @@ contrato (mismos datos y mismo PDF).
 Objetivo: documento → tipo (contrato, DNI, recibo de sueldo, garantía, seguro u otro).
 Recursos: [Scrimba] Intro to AI Engineering + Multimodality · [Path] semana 2.
 Sin cambios por el reenfoque (ADR 0001): se cierra con el set de PDFs actual. La
-clasificación de fotos (con `otro` y el lado del DNI) se mide en las Fases 5 y 6.
+clasificación de fotos (con `otro` y el lado del DNI) se mide en la Fase 7 (verificación del lugar) y en S1.
 Conceptos: APIs de LLM, texto extraído vs. visión, tokens y costos, métricas de clasificación.
 Pasos:
 1. ✅ Llamada mínima a la API con el SDK oficial; registrar tokens, costo y latencia (sin
@@ -135,7 +185,7 @@ Terminado cuando: hay una tabla comparativa de los 4 enfoques y un clasificador 
 con su justificación.
 
 
-## Fase 3 — Legajo fotografiado en el generador (packages/synthetic)
+## Fase 3 — Legajo fotografiado en el generador (packages/synthetic) ✅
 Objetivo: `generate_legajo(seed, modo, etapa) -> (fotos, LegajoEsperado)` determinístico,
 con el desorden de la vida real y su ground truth.
 Conceptos: augmentación realista, ground truth de estructura (no solo de campos),
@@ -170,9 +220,11 @@ forzado por inconsistencia; la misma semilla da los mismos bytes; un test verifi
 cada inconsistencia inyectada tiene su alerta en el ground truth; y una muestra de fotos
 se revisó a ojo.
 
-## Fase 4 — Extracción de la etapa 1, con evidencia (packages/extractor)
-Objetivo: documento (una o más fotos, o un PDF) → campos de su modelo pydantic, evidencia
-por campo y advertencias, para DNI, recibo de sueldo y garantía.
+## Fase 4 — Extracción por documento, con evidencia (packages/extractor)
+Objetivo: un documento (una o más fotos, o un PDF) y **su tipo** → campos de su modelo
+pydantic, evidencia por campo y advertencias. Vale para DNI, recibo de sueldo, título y
+caución. En la carga por lugar, el tipo sale del ítem del checklist.
+Ajustada por el ADR 0002: el tipo llega como dato y los pasos no cambian de número.
 Conceptos: salidas estructuradas, validación y reintentos, entrada multimodal, ruteo por
 tipo, prompt injection.
 Pasos:
@@ -182,57 +234,163 @@ Pasos:
    para que el LLM no los invente.
 3. ✅ Extracción estructurada del DNI (frente y dorso juntos) con evidencia por campo;
    validación con pydantic y reintento pasando el error al modelo.
-4. Verificación determinística de la evidencia: en un PDF, el fragmento tiene que aparecer
-   en la página indicada; en una foto, sin capa de texto, decidir qué se verifica. Si no
-   se verifica, el dato queda con una advertencia.
-5. Extractores de recibo de sueldo y de garantía (título o caución: decidir el subtipo,
-   duda abierta de la Fase 1).
+4. Verificación determinística de la evidencia:
+   - en un PDF, el fragmento tiene que aparecer en la página indicada;
+   - en una foto, que no tiene capa de texto, hay que decidir qué se verifica.
+   Si no se verifica, el dato queda con una advertencia.
+5. Extractores de recibo de sueldo, título y caución. En la carga por lugar, el subtipo de
+   la garantía viene del ítem del checklist; en la carga mezclada lo decide la
+   clasificación (S1).
 6. Advertencias por documento: dato sin evidencia, dato faltante, valores incoherentes
    (neto que no cierra).
 7. Defensa contra prompt injection: el documento va como dato delimitado, nunca como
    instrucción; casos sintéticos con instrucciones escondidas.
 8. Medir cuánto pierde la extracción con foto respecto del PDF.
-Terminado cuando: `extract(documento)` devuelve tipo, campos, evidencia y advertencias
-para DNI, recibo y garantía, en PDF y en foto, con tests sobre documentos sintéticos.
+Terminado cuando: `extract(documento, tipo)` devuelve campos, evidencia y advertencias
+para DNI, recibo, título y caución, en PDF y en foto, con tests sobre documentos
+sintéticos.
 
-## Fase 5 — Armado del legajo (packages/legajo)
-Objetivo: `build_legajo(referencias, requisitos, etapa, alquiler_propuesto) -> Legajo`
-para la etapa 1, y el formato de export del legajo confirmado.
-Conceptos: pipelines de documentos, filtro por calidad antes del LLM, agrupación,
-resolución de entidades, reglas determinísticas, contratos de datos versionados.
+## Fase 5 — Carga por lugar en el generador (packages/synthetic)
+Objetivo: `generate_legajo(seed, modo=por_lugar, etapa)` → fotos etiquetadas con su
+participante y su ítem del checklist, con su ground truth. Sin cambiar los bytes de las
+semillas existentes.
+Conceptos: ground truth de la carga, compatibilidad hacia atrás de un dataset, regresión
+por hash.
 Pasos:
-1. Modelos en core: `Legajo`, `Etapa`, `Requisitos`, `Faltante` y `Alerta` (código,
-   severidad y la evidencia de los dos lados del cruce), con `schema_version`. JSON Schema
-   publicado en `schemas/legajo.v1.json`, para generar los tipos de Avisa.
-2. Calidad de foto con código (resolución, desenfoque y brillo) antes de gastar en el LLM:
-   las ilegibles salen como descartadas, con el pedido de otra foto.
-3. Clasificación por foto con el clasificador de la Fase 2, sumando `otro` y el lado del
-   DNI; duplicados por hash perceptual.
-4. Agrupación de fotos en documentos: frente con dorso y páginas de un título juntas;
-   recibos de meses distintos, separados.
-5. Asignación de cada documento a una persona y su rol, resolviendo entidades por DNI,
-   CUIL y nombre normalizado. Los casos dudosos quedan marcados; no se adivinan.
-6. Cruces determinísticos: una regla por alerta de la Fase 3, sobre los datos extraídos.
-   Relación alquiler/ingresos con `Decimal`.
-7. Checklist por requisitos: los requisitos llegan en cada llamada (sin estado) y salen
-   los faltantes por persona y rol.
-8. `LegajoExport`, separado del `Legajo` sugerido: solo datos confirmados, sin scores ni
-   alertas internas, con `schema_version` semver. Lo arma Avisa con lo confirmado (ADR 0001);
-   acá viven el modelo, el schema y el ejemplo. Publicado en
-   `schemas/legajo-export.v1.json`, documentado campo por campo
-   (`schemas/legajo-export.md`, generado desde las `description` para que no se
-   desactualice) y con un ejemplo generado desde una semilla sintética.
-9. Reglas de compatibilidad (`schemas/COMPATIBILIDAD.md`): parche si cambian solo las
-   descripciones; menor si se agrega un campo opcional; mayor si se renombra, se quita, se
-   cambia un tipo o un campo pasa a obligatorio. Una versión mayor es un archivo nuevo
-   (`v2.json`) y el anterior se mantiene. Test que falla si el schema generado difiere del
-   publicado sin subir la versión, y si una versión menor quita o vuelve obligatorio algo.
-Terminado cuando: `build_legajo` arma los 50 legajos fotografiados de etapa 1 de punta a
-punta; los dos schemas validan sus ejemplos; y el test de compatibilidad falla con un
-cambio de schema sin versión nueva.
+1. Test de regresión de bytes. Antes de tocar el generador, se guardan en el repo los
+   hashes de una muestra de semillas de los modos existentes: PDF y fotografiado, sorteado
+   y forzado. El test falla si cualquier cambio de esta fase los mueve.
+2. Modelos en core:
+   - `Checklist`: ítems por participante, rol y etapa, como "Frente del DNI", "Dorso del
+     DNI" o "Recibo 1". Es la forma de los requisitos de la Fase 8.
+   - `CargaEsperada`: cada foto con su participante, su ítem y su nivel (leve, fuerte o
+     ilegible).
+3. Modo "por lugar": las fotos del legajo fotografiado sin mezclar ni renombrar, cada una
+   en su ítem. El azar nuevo sale de sub-fuentes propias (`Source.derive("lugar:…")`).
+4. Inconsistencia "foto en el lugar equivocado" (por ejemplo, un recibo donde va el dorso
+   del DNI), con su alerta esperada. Decidir si entra en el enum `Inconsistencia` o en uno
+   propio: el sorteo recorre ese enum y el set forzado arma una carpeta por valor.
+5. CLI: `generate --modo por-lugar --etapa evaluacion`, con set sorteado y forzado.
+Terminado cuando:
+- hay 50 legajos por lugar de etapa 1 con su ground truth y un set forzado de lugares
+  equivocados;
+- el test de bytes de las semillas existentes pasa sin cambios;
+- un test verifica que cada lugar equivocado tiene su alerta.
 
-## Fase 6 — Evaluaciones contra el generador (packages/evals)
-Objetivo: saber cuán bien extrae y arma el servicio, y detectar regresiones.
+## Fase 6 — Calidad de foto (packages/extractor)
+Objetivo: `check_quality(foto) -> Calidad`, que devuelve ok, dudosa o ilegible, con un
+motivo para pedir otra foto. Tiene que responder en 1 a 2 s, mientras la persona sigue en
+la página.
+Conceptos: visión por computadora clásica, umbrales calibrados, cascada de lo barato a lo
+caro, presupuesto de latencia.
+Pasos:
+1. Métricas locales, sin LLM y con Pillow y numpy, cada una medida con su latencia:
+   - nitidez, con la varianza del Laplaciano;
+   - tamaño y resolución;
+   - exposición, con el histograma (foto oscura o quemada);
+   - si alcanza, el recorte del documento.
+2. Calibrar los umbrales contra los niveles del generador (leve, fuerte e ilegible): la
+   distribución de cada métrica por nivel, los cortes y la zona de duda.
+3. Cascada: lo claro se decide en local y lo dudoso va al LLM (Haiku, con la foto
+   reducida). El LLM tiene un timeout; si no llega, la foto queda como "dudosa".
+4. Motivo accionable para la persona: "está borrosa", "está oscura", "se cortó un borde".
+5. Medición:
+   - matriz de confusión contra los niveles;
+   - latencia p50 y p95 del chequeo local y de la cascada;
+   - costo por foto.
+Terminado cuando:
+- el chequeo local tiene precisión y recall reportados para "ilegible" sobre el set por
+  lugar;
+- su p95 queda por debajo de 1 s;
+- la cascada con LLM está medida en aciertos, latencia y costo.
+
+## Fase 7 — Verificación del lugar (packages/extractor)
+Objetivo: `verify_place(documento, item) -> Verificacion`, que responde si es lo que se
+pidió en ese lugar: coincide, no coincide (con el tipo que parece ser) o dudoso.
+Conceptos: clasificación como verificación (pregunta cerrada en vez de abierta), costo del
+falso positivo y del falso negativo.
+Pasos:
+1. Reusar el clasificador de la Fase 2, sumando `otro` y el lado del DNI (frente o dorso),
+   con el ítem esperado como dato.
+2. Decidir si la verificación va en una llamada aparte o en la misma que la extracción, por
+   costo, por latencia y por qué pasa cuando no coincide.
+3. Alerta de "foto en el lugar equivocado" con evidencia: qué se pidió y qué parece ser.
+4. Medición sobre el set de lugares equivocados de la Fase 5: precisión y recall de "no
+   coincide", desglosados por tipo de confusión (recibo por DNI, frente por dorso, `otro`).
+Terminado cuando: hay una tabla de la verificación sobre el set por lugar, con costo y
+latencia por documento, y el lugar equivocado levanta su alerta.
+
+## Fase 8 — Cruces y faltantes incrementales (packages/legajo)
+Objetivo:
+`cross_check_legajo(participantes, datos_extraidos, checklist, etapa, alquiler_propuesto) -> Legajo`,
+una función pura que se recalcula con cada documento nuevo. También el formato de export
+del legajo confirmado.
+Conceptos: funciones puras, cálculo incremental contra cálculo por lotes, reglas
+determinísticas, contratos de datos versionados, property-based testing.
+Pasos:
+1. Modelos en core: `Legajo`, `Faltante` y `Alerta` (código, severidad y la evidencia de
+   los dos lados del cruce), con `schema_version`. JSON Schema publicado en
+   `schemas/legajo.v1.json`, para generar los tipos de las apps.
+2. Cruces determinísticos sobre datos extraídos: una regla por alerta de la Fase 3, con la
+   persona y el rol que vienen del link. Relación alquiler/ingresos con `Decimal`.
+3. Faltantes por participante contra el checklist de la Fase 5, que llega en cada llamada
+   (sin estado). Un cruce al que le faltan datos queda "pendiente", no "ok".
+4. Incremental igual a por lotes: un test con Hypothesis procesa los documentos de un
+   legajo de a uno y en cualquier orden, y llega al mismo `Legajo` que con todos juntos.
+5. `LegajoExport`, separado del `Legajo` sugerido:
+   - solo datos confirmados, sin scores ni alertas internas, con `schema_version` semver;
+   - lo arma la app que consume el servicio con lo confirmado (ADR 0001); acá viven el
+     modelo, el schema y el ejemplo;
+   - publicado en `schemas/legajo-export.v1.json`;
+   - documentado campo por campo en `schemas/legajo-export.md`, generado desde las
+     `description` para que no se desactualice;
+   - con un ejemplo generado desde una semilla sintética.
+6. Reglas de compatibilidad (`schemas/COMPATIBILIDAD.md`):
+   - parche si cambian solo las descripciones;
+   - menor si se agrega un campo opcional;
+   - mayor si se renombra, se quita, se cambia un tipo o un campo pasa a obligatorio. Una
+     versión mayor es un archivo nuevo (`v2.json`) y el anterior se mantiene.
+   Un test falla si el schema generado difiere del publicado sin subir la versión, o si
+   una versión menor quita algo o lo vuelve obligatorio.
+Terminado cuando:
+- los cruces y los faltantes de los 50 legajos por lugar coinciden con su ground truth,
+  calculados desde los datos esperados (sin LLM);
+- el test de incremental igual a por lotes pasa;
+- los dos schemas validan sus ejemplos;
+- el test de compatibilidad falla con un cambio de schema sin versión nueva.
+
+## Fase 9 — API HTTP mínima (packages/api)
+Objetivo: la app Legajos llama al servicio desde una Supabase Edge Function para chequear
+la calidad, verificar y extraer un documento, y calcular cruces y faltantes.
+Conceptos: contratos de API versionados, autenticación servicio a servicio, límites y
+timeouts, HTTP sin estado.
+Pasos:
+1. FastAPI con tres endpoints:
+   - `POST /v1/calidad`;
+   - `POST /v1/documentos`: verificación del lugar y extracción, con el ítem esperado;
+   - `POST /v1/legajo/cruces`: cruces y faltantes.
+   Contratos de entrada y salida pydantic con `schema_version`, publicados en `schemas/`
+   con las reglas de compatibilidad de la Fase 8.
+2. Cómo llegan los documentos: bytes en el pedido o URL firmada de Supabase Storage, de un
+   host permitido. Hay que decidirlo; con URL valen las defensas contra SSRF de la
+   Fase 11.
+3. Token de servicio (comparación en tiempo constante, desde `.env`), límites de tamaño y
+   de cantidad, timeouts y errores sin contenido.
+4. Sin estado: los documentos solo viven en memoria durante el pedido, y los logs llevan
+   tipo, tamaño, tiempos y errores. Tests que lo verifican.
+5. Latencia de `/v1/calidad` medida de punta a punta contra el presupuesto de 1 a 2 s.
+6. Prueba de integración con Supabase local: una Edge Function de ejemplo
+   (`supabase functions serve`) llama a la API con los tipos TypeScript generados desde
+   `schemas/`.
+Terminado cuando:
+- los tests de la API pasan (auth, límites, contratos y sin estado);
+- la Edge Function de ejemplo procesa un legajo sintético por lugar, documento por
+  documento;
+- el resultado coincide con el de procesarlo todo junto.
+
+## Fase 10 — Evaluaciones contra el generador (packages/evals)
+Objetivo: saber cuán bien el servicio chequea, verifica, extrae y cruza, y detectar
+regresiones.
 Recursos: [Path] semana 5.
 Conceptos: ground truth, métricas por campo y de estructura, comparación normalizada,
 evals de regresión, tracing.
@@ -243,74 +401,129 @@ Pasos:
    calidad de foto. Set sorteado y forzado por separado.
 3. Evaluación de la evidencia: ¿el fragmento y la foto o página coinciden con los del
    generador?
-4. Clasificación por foto (con `otro`) y calidad: F1 por clase, ilegibles y duplicadas
-   detectadas.
-5. Agrupación: ¿las fotos de cada documento quedaron juntas? (métrica a elegir) y tasa de
-   documentos perfectos.
-6. Asignación: % de documentos con la persona y el rol correctos, alineando las personas
-   sugeridas con las del ground truth.
-7. Faltantes y alertas: precisión y recall por código contra lo esperado, con desglose por
+4. Calidad de foto: aciertos contra los niveles del generador (leve, fuerte e ilegible) y
+   latencia p50 y p95, en local y con la cascada.
+5. Verificación del lugar: precisión y recall de "no coincide", por tipo de confusión.
+6. Faltantes y alertas: precisión y recall por código contra lo esperado, con desglose por
    inconsistencia inyectada. Una alerta perdida cuesta más que una de más: reportar el
    recall aparte.
+7. Cruces incrementales con los datos extraídos (no los esperados): en todos los legajos,
+   procesar de a uno y en orden sorteado da lo mismo que procesar todo junto.
 8. Robustez: tasa de éxito de los casos con prompt injection.
-9. Costo y latencia por legajo (no solo por documento); reporte en Markdown.
-10. Tracing con Langfuse: cada armado deja su traza (llamadas, tokens, costo, latencia),
-    sin contenido de documentos reales.
+9. Costo y latencia por documento y por legajo; reporte en Markdown.
+10. Tracing con Langfuse: cada llamada deja su traza (llamadas al LLM, tokens, costo y
+    latencia), sin contenido de documentos reales.
 11. Comparar dos modelos o dos prompts sobre el mismo set y documentar cuál gana y por qué.
 12. Set chico de regresión que corre en CI.
-Terminado cuando: un comando genera el reporte (campos, agrupación, asignación, faltantes,
-alertas y costo por legajo), hay una comparación documentada de dos modelos o prompts y el
-set de regresión corre en CI.
+Terminado cuando:
+- un comando genera el reporte: calidad, verificación del lugar, campos, evidencia,
+  faltantes, alertas, incremental contra por lotes, y costo y latencia por documento y
+  por legajo;
+- hay una comparación documentada de dos modelos o prompts;
+- el set de regresión corre en CI.
 
-## Fase 7 — Servidor MCP (packages/mcp)
-Objetivo: Avisa (y Claude) usan el servicio a través de un servidor MCP propio.
+## Fase 11 — Servidor MCP (packages/mcp)
+Objetivo: Claude y el backend de Avisa usan el servicio por MCP, con las mismas funciones
+que la API.
 Recursos: [Scrimba] Model Context Protocol · Anthropic Academy: Introduction to MCP.
 Conceptos: MCP (tools, esquemas, transportes), cliente vs. servidor, autenticación
 servicio a servicio, SSRF.
 Pasos:
 1. Servidor mínimo con una tool, probado desde Claude Code (transporte stdio).
-2. Referencias: `{ruta}` dentro de una carpeta permitida o `{url}` firmada. Solo https,
-   hosts permitidos desde `.env`, sin seguir redirecciones a otro host, sin IPs privadas,
-   con límite de tamaño y de cantidad, timeout y tipo de contenido. Un test por rechazo.
-3. Tool `extract_document(referencia)`: tipo, campos, evidencia y advertencias como datos
-   sugeridos, con `outputSchema` derivado de core.
-4. Tool `build_legajo(referencias, requisitos, etapa, alquiler_propuesto)`: el `Legajo`
-   sugerido, con `outputSchema` igual a `schemas/legajo.v1.json`.
-5. Tool `generate_synthetic_legajo(seed, modo, etapa)`: fotos y `LegajoEsperado`, marcados
-   como sintéticos.
-6. Transporte Streamable HTTP con token de servicio (comparación en tiempo constante,
+2. Referencias: `{ruta}` dentro de una carpeta permitida o `{url}` firmada. Las
+   condiciones de la URL:
+   - solo https y hosts permitidos desde `.env`;
+   - sin seguir redirecciones a otro host y sin IPs privadas;
+   - con límite de tamaño y de cantidad, timeout y control del tipo de contenido.
+   Un test por rechazo.
+3. Tools `check_quality`, `extract_document(referencia, item)` y `cross_check_legajo`, con
+   `outputSchema` igual a los contratos de la API.
+4. Tool `generate_synthetic_legajo(seed, modo, etapa)`, con el modo por lugar: fotos y
+   ground truth, marcados como sintéticos.
+5. Transporte Streamable HTTP con token de servicio (comparación en tiempo constante,
    desde `.env`).
-7. Sin estado: los documentos (también los bajados por URL) solo viven en memoria durante
+6. Sin estado: los documentos (también los bajados por URL) solo viven en memoria durante
    la llamada; logs sin contenido. Tests que lo verifican.
-8. Cliente de prueba que simula a Avisa, y guía para conectarlo desde el backend NestJS,
+7. Cliente de prueba que simula al backend de Avisa, y guía para conectarlo desde NestJS,
    con los tipos TypeScript generados desde `schemas/`.
-Terminado cuando: los tests del servidor pasan (auth, referencias rechazadas, armado,
-semilla reproducible, logs sin contenido) y las tres tools funcionan desde Claude Code y
-desde el cliente de prueba.
+Terminado cuando:
+- los tests del servidor pasan (auth, referencias rechazadas, semilla reproducible y logs
+  sin contenido);
+- las tools funcionan desde Claude Code y desde el cliente de prueba.
 
-## Fase 8 — Etapa 2: cierre con contrato y seguro
-Objetivo: el mismo `build_legajo` con `etapa=cierre`.
+## Fase 12 — Etapa 2: cierre con contrato y seguro
+Objetivo: el mismo procesamiento incremental con `etapa=cierre`.
 Conceptos: documentos largos, cruces entre etapas.
 Pasos:
 1. Extracción del contrato (generador y ground truth ya hechos en la Fase 1) y del seguro.
-2. Cruces contra el legajo: partes del contrato contra personas del legajo (nombre y DNI),
-   alquiler del contrato contra el propuesto, garantía del contrato contra la del legajo, y
-   seguro con el inicio y la ubicación del contrato.
-3. Requisitos y faltantes del cierre.
-4. Métricas de la etapa 2 en el reporte de la Fase 6.
-Terminado cuando: `build_legajo(etapa=cierre)` arma los legajos de cierre sintéticos con
-sus alertas y el reporte de evals suma la etapa 2.
+2. Ítems del checklist de cierre y modo por lugar del generador para la etapa 2.
+3. Cruces contra el legajo:
+   - las partes del contrato contra las personas del legajo (nombre y DNI);
+   - el alquiler del contrato contra el propuesto;
+   - la garantía del contrato contra la del legajo;
+   - el seguro contra el inicio y la ubicación del contrato.
+4. Métricas de la etapa 2 en el reporte de la Fase 10.
+Terminado cuando: `cross_check_legajo(etapa=cierre)` da las alertas y los faltantes de los
+legajos de cierre sintéticos, y el reporte de evals suma la etapa 2.
 
-## Fase 9 — Agente con LangGraph (packages/agent)
-Objetivo: resolver con un agente solo lo que el armado determinístico deja ambiguo: la
-agrupación y la asignación.
+## Fase 13 — Deploy y LLMOps
+Objetivo: la API y el servidor MCP corren en un entorno al que solo llegan las apps que los
+consumen (la Edge Function de Legajos y el backend de Avisa), con los costos y la calidad
+a la vista.
+Recursos: [Scrimba] Deployment · [Path] semana 7.
+Conceptos: contenedores, secretos, control de acceso, versionado de prompts, evals en CI, observabilidad sin datos personales.
+Pasos:
+1. Imagen Docker reproducible a partir del workspace de uv.
+2. Secretos (token de servicio, API key del LLM, hosts permitidos) fuera de la imagen.
+3. Acceso: la Edge Function corre en la nube de Supabase, así que el servicio no puede
+   quedar solo en una red privada. Decidir entre token con lista de orígenes, túnel o red
+   privada, y que no quede expuesto al público.
+4. CI/CD que corre los tests, el test de compatibilidad de schemas y el set de regresión
+   de evals en cada cambio.
+5. Versionado de prompts y modelos: cada resultado registra con qué versión se hizo.
+6. Healthcheck y métricas sin contenido de documentos: latencia de calidad, costo y
+   latencia por documento y por legajo, y errores.
+7. Prueba de punta a punta desde la Edge Function, y post técnico con las decisiones y los
+   números.
+Terminado cuando:
+- el servicio está desplegado;
+- un legajo sintético por lugar se procesa de punta a punta desde la Edge Function;
+- la latencia, el costo por documento y el costo por legajo están a la vista.
+
+## Camino secundario — carga mezclada (ADR 0001)
+Es la carga en la que el administrador sube fotos desordenadas. Va después de la Fase 13,
+o antes si la app lo prioriza. Reutiliza todo el camino principal: reparte las fotos en
+lugares y desde ahí sigue igual.
+
+### S1 — Armado de fotos mezcladas (packages/legajo)
+Objetivo: `build_legajo(referencias, checklist, etapa, alquiler_propuesto) -> Legajo`. Las
+fotos mezcladas terminan en lugares (participante e ítem), y después pasan por la
+verificación, la extracción y los cruces.
+Conceptos: pipelines de documentos, agrupación, resolución de entidades.
+Pasos:
+1. Clasificación por foto con `otro` y el lado del DNI; duplicados por hash perceptual.
+2. Agrupación de fotos en documentos: frente con dorso y páginas de un título juntas;
+   recibos de meses distintos, separados.
+3. Asignación de cada documento a una persona y su rol, resolviendo entidades por DNI,
+   CUIL y nombre normalizado. Los casos dudosos quedan marcados; no se adivinan.
+4. Tool MCP `build_legajo` y endpoint en la API, si la app lo pide.
+5. Métricas en el reporte de evals:
+   - clasificación por foto: F1 por clase, ilegibles y duplicadas detectadas;
+   - agrupación: la métrica queda por elegir, más la tasa de documentos perfectos;
+   - asignación: porcentaje de documentos con la persona y el rol correctos.
+Terminado cuando: `build_legajo` arma los 50 legajos fotografiados de etapa 1 de punta a
+punta y el reporte de evals suma la agrupación y la asignación.
+
+### S2 — Agente con LangGraph (packages/agent)
+Objetivo: resolver con un agente solo lo que S1 deja ambiguo: la agrupación y la
+asignación.
 Recursos: [Scrimba] Agents, Context Engineering · [Path] semana 4.
 Conceptos: orquestación con estado, herramientas acotadas, human-in-the-loop, agentes
 como clientes MCP.
 Alcance: el agente no extrae desde cero ni decide cruces, faltantes o la relación
-alquiler/ingresos (eso sigue en código). Interviene cuando la Fase 5 marca una duda: un
-dorso sin frente, dos personas con el mismo apellido, un recibo con el nombre abreviado o
-un título con dos titulares.
+alquiler/ingresos (eso sigue en código). Interviene cuando S1 marca una duda: un dorso sin
+frente, dos personas con el mismo apellido, un recibo con el nombre abreviado o un título
+con dos titulares.
 Pasos:
 1. Grafo mínimo en LangGraph con estado tipado.
 2. Herramientas vía MCP: ver una foto, volver a extraer un documento, proponer un
@@ -318,28 +531,11 @@ Pasos:
 3. Si la evidencia no alcanza para resolver la duda, la deja para la persona
    (human-in-the-loop) con la pregunta concreta.
 4. Set forzado de legajos ambiguos en el generador.
-5. Evals: ¿mejora la agrupación y la asignación sobre el set ambiguo respecto del armado
-   sin agente? ¿Con cuántos pasos y a qué costo?
+5. Evals: ¿mejora la agrupación y la asignación sobre el set ambiguo respecto de S1 sin
+   agente? ¿Con cuántos pasos y a qué costo?
 Terminado cuando: el agente procesa el set ambiguo de punta a punta, con pausa de revisión
 en los casos que no resuelve, y un reporte compara agrupación, asignación, pasos y costo
 con y sin agente.
-
-## Fase 10 — Deploy y LLMOps
-Objetivo: el servidor MCP corre en un entorno al que solo llega Avisa, con costos y calidad a la vista.
-Recursos: [Scrimba] Deployment · [Path] semana 7.
-Conceptos: contenedores, secretos, red privada, versionado de prompts, evals en CI, observabilidad sin datos personales.
-Pasos:
-1. Imagen Docker reproducible a partir del workspace de uv.
-2. Secretos (token de servicio, API key del LLM, hosts permitidos) fuera de la imagen.
-3. Red privada: el servicio no queda expuesto al público.
-4. CI/CD que corre los tests, el test de compatibilidad de schemas y el set de regresión
-   de evals en cada cambio.
-5. Versionado de prompts y modelos: cada legajo registra con qué versión se armó.
-6. Healthcheck y métricas (costo y latencia por legajo, errores) sin contenido de documentos.
-7. Prueba de punta a punta desde el cliente que simula a Avisa, y post técnico con las
-   decisiones y los números.
-Terminado cuando: el servicio está desplegado, un armado de punta a punta funciona con un
-legajo sintético y el costo y la latencia por legajo están a la vista.
 
 ## Fase opcional — RAG sobre normativa (packages/normativa)
 Fuera del producto (ADR 0001): para aprender y para el portfolio, si queda tiempo. El

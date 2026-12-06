@@ -1,6 +1,8 @@
 # ADR 0001 — Reenfoque a legajos de alquiler
 
-- **Estado:** aceptado
+- **Estado:** aceptado. Ajustado por el [ADR 0002](0002-carga-por-participante.md)
+  (2026-12-06): carga por participante y procesamiento incremental. La carga mezclada de
+  este ADR pasa a camino secundario y las fases se renumeran desde la 5.
 - **Fecha:** 2026-11-07
 - **Reemplaza:** el alcance del 2026-10-18 (servicio de IA para contratos del módulo
   Alquileres de Avisa). Del ajuste del 2026-10-22 se mantienen el MCP, el agente y el repo

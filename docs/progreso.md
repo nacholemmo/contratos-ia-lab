@@ -9,18 +9,25 @@ Registro de cada paso o fase cerrada. Lo actualiza Claude al cerrar un paso y `/
 |------|--------|--------|--------|
 | 0 — Setup del laboratorio | cerrada | 2026-10-12 | 2026-10-17 |
 | 1 — Generador sintético | cerrada | 2026-10-18 | 2026-10-24 |
-| 2 — Clasificación de documentos | en curso | 2026-10-25 | |
-| 3 — Legajo fotografiado en el generador | pendiente | | |
-| 4 — Extracción de la etapa 1, con evidencia | pendiente | | |
-| 5 — Armado del legajo | pendiente | | |
-| 6 — Evaluaciones contra el generador | pendiente | | |
-| 7 — Servidor MCP | pendiente | | |
-| 8 — Etapa 2: cierre con contrato y seguro | pendiente | | |
-| 9 — Agente con LangGraph | pendiente | | |
-| 10 — Deploy y LLMOps | pendiente | | |
+| 2 — Clasificación de documentos | cerrada | 2026-10-25 | 2026-11-09 |
+| 3 — Legajo fotografiado en el generador | cerrada | 2026-11-09 | 2026-11-23 |
+| 4 — Extracción por documento, con evidencia | en curso | 2026-11-23 | |
+| 5 — Carga por lugar en el generador | pendiente | | |
+| 6 — Calidad de foto | pendiente | | |
+| 7 — Verificación del lugar | pendiente | | |
+| 8 — Cruces y faltantes incrementales | pendiente | | |
+| 9 — API HTTP mínima | pendiente | | |
+| 10 — Evaluaciones contra el generador | pendiente | | |
+| 11 — Servidor MCP | pendiente | | |
+| 12 — Etapa 2: cierre con contrato y seguro | pendiente | | |
+| 13 — Deploy y LLMOps | pendiente | | |
+| S1 — Armado de fotos mezcladas (camino secundario) | pendiente | | |
+| S2 — Agente con LangGraph (camino secundario) | pendiente | | |
 | Opcional — RAG sobre normativa | pendiente | | |
 
-Las fases se renumeraron el 2026-11-07 (ADR 0001); las entradas anteriores usan la numeración vieja.
+Las fases se renumeraron el 2026-11-07 (ADR 0001) y el 2026-12-06 (ADR 0002, desde la 5);
+las entradas anteriores usan la numeración de su fecha. La tabla de equivalencias está en el
+ADR 0002.
 
 ## Registro
 
@@ -664,3 +671,15 @@ El paso 6 se dividió en tres:
 - **Qué aprendí:**
   - **`str(e)` de un `APIStatusError` incluye el body entero:** el log no puede interpolar la excepción.
   - **Lista permitida antes que truncar:** un DNI entra en 40 caracteres, así que recortar el mensaje no lo protege. Un mensaje nuevo queda oculto hasta que alguien lo revise y lo sume. Es la falla segura.
+
+### 2026-12-06 — Carga por participante y procesamiento incremental (ADR 0002)
+- **Qué construí:** `docs/adr/0002-carga-por-participante.md`.
+  - **El cambio de producto:** la app Legajos (Angular y Supabase) manda un link por participante, y cada persona sube cada documento en su lugar del checklist.
+  - **El camino principal pasa a ser incremental:**
+    - al subir cada documento: calidad en 1 a 2 s, verificación del lugar y extracción con el tipo conocido;
+    - con cada documento nuevo: cruces y faltantes, como funciones puras sobre los datos extraídos.
+  - **La carga mezclada** pasa a camino secundario (S1, y el agente en S2).
+  - **Roadmap nuevo desde la Fase 5:** carga por lugar en el generador (5), calidad de foto (6), verificación del lugar (7), cruces y faltantes incrementales (8), API HTTP para la Edge Function (9), evals (10), MCP (11), cierre (12) y deploy (13). La Fase 4 sigue con los mismos pasos; ahora el tipo llega como dato.
+  - Actualizados README, CLAUDE.md, el ADR 0001 (estado) y esta tabla, que además tenía atrasadas las Fases 2 a 4.
+- **Qué aprendí:**
+- **Dudas abiertas:** las del ADR 0002 (sección "Decisiones abiertas").
