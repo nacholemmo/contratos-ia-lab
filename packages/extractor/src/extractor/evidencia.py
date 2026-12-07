@@ -29,13 +29,36 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from core.models import Evidencia
+from core.models import Evidencia, Moneda
 from extractor.documento import Documento
 
 SUFIJO = "_evidencia"
 # Meses como se imprimen en el DNI ("17 MAY 1990"). Propios y no `%b`, que depende del
 # locale del sistema donde corra el servicio.
 MESES = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
+# En letras, como en un recibo ("SEPTIEMBRE 2025") o una escritura ("17 de mayo de 2025").
+# Septiembre tiene dos grafías válidas.
+MESES_LARGOS: tuple[tuple[str, ...], ...] = (
+    ("enero",),
+    ("febrero",),
+    ("marzo",),
+    ("abril",),
+    ("mayo",),
+    ("junio",),
+    ("julio",),
+    ("agosto",),
+    ("septiembre", "setiembre"),
+    ("octubre",),
+    ("noviembre",),
+    ("diciembre",),
+)
+PERIODO = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+SEPARADORES_AR = str.maketrans(",.", ".,")
+# La moneda casi nunca figura sola: su evidencia es el monto ("USD 18.000", "$ 250.000").
+FORMAS_MONEDA: dict[Moneda, tuple[str, ...]] = {
+    Moneda.ARS: ("ARS", "$", "pesos"),
+    Moneda.USD: ("USD", "U$S", "US$", "dólares"),
+}
 
 
 class CodigoAdvertencia(StrEnum):
@@ -88,30 +111,59 @@ def formas_impresas(valor: Any) -> list[str]:
     """Las formas en que `valor` puede aparecer impreso en un documento.
 
     `valor` es lo que quedó en el modelo de core después de validar: un `str` (número de
-    DNI sin puntos, apellido, domicilio), un `date`, un `Enum` (como `Sexo`) o un `Decimal`
-    (montos, en el recibo). `valor_respaldado` busca cualquiera de estas formas dentro del
-    fragmento, ya normalizadas, así que no hace falta variar mayúsculas ni espacios.
+    DNI sin puntos, CUIT, período "AAAA-MM", apellido, domicilio), un `date`, un `Enum`
+    (como `Sexo` o `Moneda`) o un `Decimal` (montos). `valor_respaldado` busca cualquiera
+    de estas formas dentro del fragmento, ya normalizadas, así que no hace falta variar
+    mayúsculas ni espacios.
+
+    Cada forma de más evita un falso "no respaldado", pero abre una coincidencia por
+    casualidad: se agregan solo las que aparecen en documentos argentinos.
     """
-    # Enum antes que str: `Sexo` es un StrEnum, y `str(Sexo.F)` daría "F" igual, pero
-    # `.value` deja claro qué se busca.
+    # Enum antes que str: `Sexo` y `Moneda` son StrEnum, así que también son `str`.
+    if isinstance(valor, Moneda):
+        return list(FORMAS_MONEDA[valor])
     if isinstance(valor, Enum):
         return [str(valor.value)]
     if isinstance(valor, date):
-        return [
-            f"{valor:%d/%m/%Y}",
-            f"{valor.day:02d} {MESES[valor.month - 1]} {valor.year}",
-            valor.isoformat(),
-        ]
+        return _formas_fecha(valor)
     if isinstance(valor, Decimal):
-        # "1,234,567.89" → "1.234.567,89": intercambia los dos separadores de una vez.
-        argentino = f"{valor:,.2f}".translate(str.maketrans(",.", ".,"))
-        return [argentino, f"{valor:.2f}"]
+        return _formas_monto(valor)
     texto = str(valor)
     formas = [texto]
     if texto.isdigit() and len(texto) in (7, 8):  # DNI: con o sin puntos de miles
         formas.append(f"{int(texto):,}".replace(",", "."))
     if texto.isdigit() and len(texto) == 11:  # CUIT o CUIL: con o sin guiones
         formas.append(f"{texto[:2]}-{texto[2:10]}-{texto[10]}")
+    if PERIODO.fullmatch(texto):  # período liquidado "2025-09"
+        formas += _formas_periodo(int(texto[:4]), int(texto[5:]))
+    return formas
+
+
+def _formas_fecha(d: date) -> list[str]:
+    dia = "1°" if d.day == 1 else str(d.day)  # "1° de marzo": así se escribe el primer día
+    return [
+        f"{d:%d/%m/%Y}",
+        f"{d:%d.%m.%Y}",
+        d.isoformat(),
+        f"{d.day:02d} {MESES[d.month - 1]} {d.year}",  # DNI: "17 MAY 1990"
+        *(f"{dia} de {mes} de {d.year}" for mes in MESES_LARGOS[d.month - 1]),
+    ]
+
+
+def _formas_periodo(anio: int, mes: int) -> list[str]:
+    return [
+        f"{mes:02d}/{anio}",
+        *(f"{nombre} {anio}" for nombre in MESES_LARGOS[mes - 1]),
+        *(f"{nombre} de {anio}" for nombre in MESES_LARGOS[mes - 1]),
+    ]
+
+
+def _formas_monto(monto: Decimal) -> list[str]:
+    # "1,234,567.89" → "1.234.567,89": intercambia los dos separadores de una vez.
+    formas = [f"{monto:,.2f}".translate(SEPARADORES_AR), f"{monto:.2f}"]
+    if monto == monto.to_integral_value():
+        # Un monto entero se imprime sin ",00": "$ 500.000".
+        formas += [f"{monto:,.0f}".translate(SEPARADORES_AR), f"{monto:.0f}"]
     return formas
 
 

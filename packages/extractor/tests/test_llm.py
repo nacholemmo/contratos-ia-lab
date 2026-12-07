@@ -15,7 +15,7 @@ import httpx2
 import pytest
 from pydantic import BaseModel
 
-from core.models import DNI
+from core.models import DNI, PolizaCaucion, ReciboSueldo, TituloPropiedad
 from extractor.esquema import esquema_extraccion
 from extractor.llm import (
     PRICES,
@@ -307,9 +307,11 @@ def test_todos_los_campos_son_required(modelo):
         assert sorted(objeto["required"]) == sorted(objeto["properties"])
 
 
-def test_el_schema_del_dni_entra_en_los_limites_explicitos():
+@pytest.mark.parametrize("modelo", [DNI, ReciboSueldo, TituloPropiedad, PolizaCaucion])
+def test_el_schema_entra_en_los_limites_explicitos(modelo):
     # Límites de la API: 24 parámetros opcionales y 16 con unión (anyOf o type en lista).
-    schema = json_schema_de(esquema_extraccion(DNI))
+    # El DNI y el recibo están justo en 16: un campo opcional más necesita otra solución.
+    schema = json_schema_de(esquema_extraccion(modelo))
     objetos = list(_objetos(schema))
     opcionales = sum(len(set(o["properties"]) - set(o.get("required", []))) for o in objetos)
     uniones = sum(

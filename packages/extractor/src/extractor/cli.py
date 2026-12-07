@@ -14,9 +14,10 @@
   con separación por legajo. Gratis; necesita el extra `ml` (`uv sync --extra ml`).
 - `comparar-clasificadores`: paso 4 de la Fase 2, los 5 enfoques sobre el mismo conjunto de
   prueba, con F1 por clase y matriz de confusión. Lee las corridas guardadas: no gasta.
-- `extraer-dni`: pasos 3 y 4 de la Fase 4, extrae los DNI del set fotografiado (frente y
-  dorso), compara cada campo con el ground truth y cuenta las advertencias de evidencia. Sin
-  `--run` solo estima el costo.
+- `extraer`: pasos 3 a 5 de la Fase 4, extrae los documentos de un tipo (`--tipo dni`,
+  `recibo`, `titulo` o `caucion`) del set fotografiado, compara cada campo con el ground
+  truth y cuenta las advertencias de evidencia. Sin `--run` solo estima el costo.
+  `extraer-dni` es el atajo de `extraer --tipo dni`.
 
 Uso (desde la raíz):
   uv run --package extractor llm-ping
@@ -30,14 +31,15 @@ Uso (desde la raíz):
   uv run --package extractor clasificar-few-shot --run      # corre si no supera --max-usd
   uv run --package extractor clasificar-vectores            # tfidf y embeddings
   uv run --package extractor comparar-clasificadores        # --detalle few-shot, tfidf, …
-  uv run --package extractor extraer-dni --n 5              # solo estima
-  uv run --package extractor extraer-dni --n 5 --run        # corre si no supera --max-usd
+  uv run --package extractor extraer --tipo recibo --n 5    # solo estima
+  uv run --package extractor extraer --tipo recibo --n 5 --run  # corre si no supera --max-usd
 """
 
 import argparse
 import io
 import json
 import logging
+import sys
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
@@ -46,8 +48,9 @@ from pathlib import Path
 from typing import Any
 
 from PIL import Image
+from pydantic import BaseModel
 
-from core.models import DNI, TipoDocumento
+from core.models import DNI, PolizaCaucion, ReciboSueldo, TipoDocumento, TituloPropiedad
 from extractor.benchmark import estimate_hybrid_usd, hybrid_modes, run_hybrid
 from extractor.classify import GARANTIA_V2, SYSTEM_ZERO_SHOT, SYSTEM_ZERO_SHOT_DEF
 from extractor.compare import (
@@ -71,7 +74,7 @@ from extractor.experiment import (
     summarize,
     summarize_all,
 )
-from extractor.extraccion import ExtraccionInvalida, extraer_dni
+from extractor.extraccion import ExtraccionInvalida, extraer_tipo
 from extractor.fewshot import build_system_few_shot, select_examples, without_examples
 from extractor.inputs import page_texts
 from extractor.llm import PRICES, LlmError, call_llm, cost_usd
@@ -454,9 +457,21 @@ def comparar_clasificadores(argv: list[str] | None = None) -> int:
 
 # Estimación de tokens de una imagen según la guía de visión: ancho × alto / 750.
 PIXELES_POR_TOKEN = 750
-TOKENS_PROMPT_DNI = 1_500  # system + schema, aproximado
-TOKENS_SALIDA_DNI = 1_000  # JSON con evidencias + pensamiento con effort bajo
-CAMPOS_DNI = [c for c in DNI.model_fields if not c.endswith("_evidencia")]
+TOKENS_PROMPT = 1_500  # system + schema, aproximado
+TOKENS_SALIDA = 1_000  # JSON con evidencias + pensamiento con effort bajo
+
+# Cada tipo que se puede extraer: su modelo y cómo empieza su archivo de ground truth en
+# `datos/` del set fotografiado (la garantía es título o caución según el archivo).
+TIPOS_EXTRACCION: dict[str, tuple[type[BaseModel], str]] = {
+    "dni": (DNI, "dni_"),
+    "recibo": (ReciboSueldo, "recibo_"),
+    "titulo": (TituloPropiedad, "titulo_"),
+    "caucion": (PolizaCaucion, "caucion"),
+}
+
+
+def _campos(modelo: type[BaseModel]) -> list[str]:
+    return [c for c in modelo.model_fields if not c.endswith("_evidencia")]
 
 
 def _tokens_imagen(jpg: bytes) -> int:
@@ -464,28 +479,32 @@ def _tokens_imagen(jpg: bytes) -> int:
     return ancho * alto // PIXELES_POR_TOKEN
 
 
-def _dnis_del_set(data: Path, n: int) -> list[tuple[str, list[tuple[str, bytes]], DNI]]:
-    """Los primeros `n` DNI del set fotografiado: (id, archivos en orden, ground truth)."""
-    dnis = []
+def _documentos_del_set[M: BaseModel](
+    data: Path, n: int, modelo: type[M], prefijo: str
+) -> list[tuple[str, list[tuple[str, bytes]], M]]:
+    """Los primeros `n` documentos de un tipo del set fotografiado: (id, archivos en orden,
+    ground truth). Saltea las semillas sin ese documento (no todas tienen caución)."""
+    encontrados = []
     for carpeta in sorted(p for p in data.iterdir() if p.name.isdigit()):
         esperado = json.loads((carpeta / "esperado.json").read_text())
         for doc in esperado["documentos"]:
-            if doc["tipo"] != TipoDocumento.DNI:
+            if not (doc["datos"] or "").startswith(prefijo):
                 continue
             archivos = [(f, (carpeta / "fotos" / f).read_bytes()) for f in doc["fotos"]]
-            verdad = DNI.model_validate_json((carpeta / "datos" / doc["datos"]).read_text())
-            dnis.append((f"{carpeta.name}/{doc['id']}", archivos, verdad))
-            if len(dnis) == n:
-                return dnis
-    return dnis
+            verdad = modelo.model_validate_json((carpeta / "datos" / doc["datos"]).read_text())
+            encontrados.append((f"{carpeta.name}/{doc['id']}", archivos, verdad))
+            if len(encontrados) == n:
+                return encontrados
+    return encontrados
 
 
-def extraer_dni_cli(argv: list[str] | None = None) -> int:
+def extraer_cli(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="extraer-dni", description="Extrae DNI del set fotografiado y los compara."
+        prog="extraer", description="Extrae documentos del set fotografiado y los compara."
     )
+    parser.add_argument("--tipo", choices=list(TIPOS_EXTRACCION), required=True)
     parser.add_argument("--data", type=Path, default=Path("data/synthetic/fotografiado"))
-    parser.add_argument("--n", type=int, default=5, help="cantidad de DNI")
+    parser.add_argument("--n", type=int, default=5, help="cantidad de documentos")
     parser.add_argument("--run", action="store_true", help="hacer las llamadas (gasta saldo)")
     parser.add_argument("--max-usd", type=Decimal, default=Decimal("0.05"), help="tope de gasto")
     args = parser.parse_args(argv)
@@ -493,15 +512,21 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     settings = Settings()
     model = settings.llm_model
-    dnis = _dnis_del_set(args.data, args.n)
-    documentos = [(id_, cargar_documento(archivos), verdad) for id_, archivos, verdad in dnis]
+    modelo, prefijo = TIPOS_EXTRACCION[args.tipo]
+    campos = _campos(modelo)
+    encontrados = _documentos_del_set(args.data, args.n, modelo, prefijo)
+    documentos = [
+        (id_, cargar_documento(archivos), verdad) for id_, archivos, verdad in encontrados
+    ]
 
     tokens_entrada = sum(
-        TOKENS_PROMPT_DNI + sum(_tokens_imagen(p.imagen) for p in doc.paginas)
+        TOKENS_PROMPT + sum(_tokens_imagen(p.imagen) for p in doc.paginas)
         for _, doc, _ in documentos
     )
-    estimado = cost_usd(PRICES[model], tokens_entrada, TOKENS_SALIDA_DNI * len(documentos))
-    print(f"{len(documentos)} DNI, ~{tokens_entrada} tokens de entrada, ~USD {estimado:.4f}")
+    estimado = cost_usd(PRICES[model], tokens_entrada, TOKENS_SALIDA * len(documentos))
+    print(
+        f"{len(documentos)} {args.tipo}, ~{tokens_entrada} tokens de entrada, ~USD {estimado:.4f}"
+    )
     print("(sin contar reintentos: cada uno suma una llamada con el historial)")
     if not args.run:
         print("Solo estimación. Para correr: --run")
@@ -518,7 +543,7 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
     fallidos = 0
     for id_, doc, verdad in documentos:
         try:
-            resultado = extraer_dni(doc, client, model=model)
+            resultado = extraer_tipo(doc, modelo, client, model=model)
         except LlmError as error:
             # Clave inválida, sin saldo o sin red: no tiene sentido seguir con los demás.
             print(f"{id_}: falló la llamada ({error}). Gastado hasta acá: USD {total:.4f}")
@@ -530,7 +555,7 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
             continue
         total += resultado.costo_usd
         mal = []
-        for campo in CAMPOS_DNI:
+        for campo in campos:
             esperado_, obtenido = getattr(verdad, campo), getattr(resultado.datos, campo)
             presentes[campo] += 1
             if obtenido == esperado_:
@@ -550,14 +575,19 @@ def extraer_dni_cli(argv: list[str] | None = None) -> int:
             f" evidencia={dudosos}"
         )
 
-    print(f"\nDNI inválidos: {fallidos}/{len(documentos)} · costo total USD {total:.4f}")
+    print(f"\n{args.tipo} inválidos: {fallidos}/{len(documentos)} · costo total USD {total:.4f}")
     print(f"{'campo':<20} aciertos")
-    for campo in CAMPOS_DNI:
+    for campo in campos:
         print(f"{campo:<20} {aciertos[campo]}/{presentes[campo]}")
     print(f"\n{'advertencia de evidencia':<28} cantidad")
     for codigo in CodigoAdvertencia:
         print(f"{codigo:<28} {por_codigo[codigo]}")
     return 0
+
+
+def extraer_dni_cli(argv: list[str] | None = None) -> int:
+    """Atajo del paso 3: `extraer-dni` es `extraer --tipo dni`."""
+    return extraer_cli(["--tipo", "dni", *(sys.argv[1:] if argv is None else argv)])
 
 
 if __name__ == "__main__":

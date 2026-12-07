@@ -26,7 +26,7 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from core.models import DNI
+from core.models import DNI, PolizaCaucion, ReciboSueldo, TituloPropiedad
 from extractor.documento import Documento
 from extractor.esquema import a_core, esquema_extraccion
 from extractor.evidencia import Advertencia, verificar_evidencia
@@ -57,6 +57,52 @@ Extraés los datos de un DNI argentino a partir de fotos o escaneos. El frente y
 pueden venir en páginas distintas: el domicilio suele estar en el dorso.
 
 {REGLAS_COMUNES}"""
+
+SYSTEM_RECIBO = f"""\
+Extraés los datos de un recibo de sueldo argentino a partir de fotos o escaneos.
+- Montos: copiá los totales impresos, sin calcularlos ni corregirlos aunque no cierren. \
+`remuneracion_bruta` es el total de haberes (o total remunerativo), `total_descuentos` el \
+total de deducciones y `neto` lo que cobra el empleado. Solo el número, sin "$", con punto \
+decimal (ej. "$ 1.234.567,50" → 1234567.50).
+- `empleador_cuit` es el CUIT de la empresa (suele empezar con 30 o 33). `empleado_cuil` \
+es el de la persona (suele empezar con 20, 23, 24 o 27). No los intercambies.
+- `periodo` es el mes liquidado, en AAAA-MM (ej. "SEPTIEMBRE 2025" → 2025-09), no la \
+fecha de pago ni la de depósito.
+- `fecha_ingreso` es la fecha de ingreso o antigüedad del empleado en la empresa.
+
+{REGLAS_COMUNES}"""
+
+SYSTEM_TITULO = f"""\
+Extraés los datos de un título de propiedad (o una constancia de titularidad) de un \
+inmueble en Argentina, a partir de fotos o escaneos. Es la garantía propietaria de un \
+alquiler: interesa quién es el titular y qué inmueble es.
+- `titular`: el nombre de la persona titular tal como figura, no el del escribano ni el \
+de un vendedor anterior.
+- `inmueble`: la dirección del inmueble del título, no el domicilio del titular.
+- `matricula`: la matrícula o inscripción registral tal como figura, con sus barras.
+
+{REGLAS_COMUNES}"""
+
+SYSTEM_CAUCION = f"""\
+Extraés los datos de una póliza de seguro de caución para alquileres en Argentina, a \
+partir de fotos o escaneos. Garantiza el alquiler en lugar de una persona garante.
+- `tomador`: quien contrata la póliza (el inquilino). `asegurado`: el beneficiario (el \
+locador o propietario). No los confundas con la aseguradora.
+- `suma_asegurada`: solo el número, sin el símbolo de la moneda, con punto decimal \
+(ej. "$ 1.234.567,50" → 1234567.50). La moneda va aparte en `moneda`: ARS si figura en \
+pesos o con "$", USD si figura en dólares, "USD" o "U$S".
+- La vigencia es la de la póliza: `vigencia_desde` y `vigencia_hasta`.
+
+{REGLAS_COMUNES}"""
+
+# El prompt de cada modelo: con la carga por lugar (ADR 0002) el tipo llega como dato, así
+# que no hay que clasificar antes de extraer.
+SYSTEMS: dict[type[BaseModel], str] = {
+    DNI: SYSTEM_DNI,
+    ReciboSueldo: SYSTEM_RECIBO,
+    TituloPropiedad: SYSTEM_TITULO,
+    PolizaCaucion: SYSTEM_CAUCION,
+}
 
 
 class ExtraccionInvalida(Exception):
@@ -194,6 +240,27 @@ def extraer[M: BaseModel](
     raise ExtraccionInvalida(modelo.__name__, errores, usos)
 
 
+def extraer_tipo[M: BaseModel](
+    documento: Documento, modelo: type[M], client: Any, *, model: str
+) -> Extraccion[M]:
+    """Extrae `modelo` con su prompt de `SYSTEMS`. El tipo viene del lugar donde se subió."""
+    if modelo not in SYSTEMS:
+        raise ValueError(f"sin extractor para {modelo.__name__}")
+    return extraer(documento, modelo, client, system=SYSTEMS[modelo], model=model)
+
+
 def extraer_dni(documento: Documento, client: Any, *, model: str) -> Extraccion[DNI]:
     """El DNI de un documento con frente y dorso (en ese orden, o como vengan)."""
-    return extraer(documento, DNI, client, system=SYSTEM_DNI, model=model)
+    return extraer_tipo(documento, DNI, client, model=model)
+
+
+def extraer_recibo(documento: Documento, client: Any, *, model: str) -> Extraccion[ReciboSueldo]:
+    return extraer_tipo(documento, ReciboSueldo, client, model=model)
+
+
+def extraer_titulo(documento: Documento, client: Any, *, model: str) -> Extraccion[TituloPropiedad]:
+    return extraer_tipo(documento, TituloPropiedad, client, model=model)
+
+
+def extraer_caucion(documento: Documento, client: Any, *, model: str) -> Extraccion[PolizaCaucion]:
+    return extraer_tipo(documento, PolizaCaucion, client, model=model)

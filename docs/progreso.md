@@ -704,3 +704,37 @@ El paso 6 se dividió en tres:
   - En una foto, una cita coherente con el valor pero inventada pasa como "no verificable". Detectarla necesita OCR o una segunda lectura, que se descartaron por costo y latencia; queda para las evals de la Fase 10.
   - La búsqueda es por subcadena: `30123456` "aparece" en `130123456`. Sumar límites de palabra si las evals muestran falsos positivos.
   - El set fotografiado probado es de nivel leve: falta ver las advertencias con fotos de nivel fuerte.
+
+### 2026-12-07 — Fase 4, paso 5: extractores de recibo, título y caución
+- **Qué construí** (Claude, a pedido mío):
+  - `extraccion.py`:
+    - `SYSTEMS` asocia cada modelo con su prompt, y `extraer_tipo(documento, modelo)` extrae con el tipo que llega como dato (ADR 0002): no hace falta clasificar antes. Suma `extraer_recibo`, `extraer_titulo` y `extraer_caucion`.
+    - Los prompts nuevos solo agregan conocimiento del dominio que el schema no expresa:
+      - **recibo:** copiar los totales sin calcularlos aunque no cierren; de quién es cada CUIT; el período es el mes liquidado y no la fecha de pago;
+      - **título:** el titular, no el escribano; el inmueble, no el domicilio;
+      - **caución:** tomador contra asegurado; la suma sin el símbolo y la moneda aparte.
+    - El subtipo de la garantía (título o caución) ya no es una duda: viene del ítem del checklist.
+  - `evidencia.formas_impresas` suma las formas que imprimen estos documentos:
+    - montos enteros sin ",00" (`$ 500.000`);
+    - el período `2025-09` como `SEPTIEMBRE 2025`, `setiembre de 2025` o `09/2025`;
+    - fechas en letras (`1° de marzo de 2024`) y con puntos;
+    - la moneda por su símbolo.
+  - CLI `extraer --tipo {dni,recibo,titulo,caucion}`, con `extraer-dni` como atajo.
+  - El test de límites del schema corre para los 4 modelos: el DNI y el recibo están justo en 16 uniones.
+  - `test_vectors.py`: el `importorskip` del extra `ml` va antes de importar numpy. Antes, sin el extra, rompía la colección de todo el paquete en vez de saltearse.
+  - **Verificado:**
+    - `uv run pytest packages/extractor` en verde, con los tests de vectores salteados sin el extra.
+    - Con Haiku 5.5, todo en el primer intento:
+      - **recibo:** 5 de 5, con los 9 campos correctos, USD 0,0044;
+      - **título:** 5 de 5, con los 5 campos correctos, USD 0,0029;
+      - **caución:** 1 de 1 (la única del set), con los 8 campos correctos, USD 0,0008.
+    - Ninguna advertencia salvo `evidencia_no_verificable`: las formas impresas cubren lo que imprime el generador.
+- **Qué aprendí:**
+  - **Con el tipo conocido, cada extractor es un prompt:** el schema, la validación, el reintento y la verificación de la evidencia son los mismos para todos.
+  - **El prompt no repite el schema:** las `description` ya viajan en él. Lo que suma es lo semántico, como qué CUIT es de quién, que es donde un JSON perfecto puede estar mal.
+  - **"No corrijas la cuenta" es parte de la regla "el LLM extrae, el código calcula":** si el modelo arreglara un neto que no cierra, borraría la inconsistencia que el código tiene que detectar.
+  - **`uv sync` es exacto:** desinstala los extras que no se piden, y eso dejó a la vista un `importorskip` mal ubicado.
+- **Dudas abiertas:**
+  - Probar el recibo con el set forzado de `neto_no_cierra`: ¿Haiku copia el neto impreso o lo "corrige"?
+  - `"$"` como forma de `Moneda.ARS` también aparece dentro de `"U$S"`: una caución en dólares extraída como ARS pasaría como respaldada.
+  - Solo hay una caución en el set de 50: hace falta el set forzado para medirla en serio.

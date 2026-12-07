@@ -238,7 +238,7 @@ Pasos:
    - en un PDF, el fragmento tiene que aparecer en la página indicada;
    - en una foto, que no tiene capa de texto, hay que decidir qué se verifica.
    Si no se verifica, el dato queda con una advertencia.
-5. Extractores de recibo de sueldo, título y caución. En la carga por lugar, el subtipo de
+5. ✅ Extractores de recibo de sueldo, título y caución. En la carga por lugar, el subtipo de
    la garantía viene del ítem del checklist; en la carga mezclada lo decide la
    clasificación (S1).
 6. Advertencias por documento: dato sin evidencia, dato faltante, valores incoherentes

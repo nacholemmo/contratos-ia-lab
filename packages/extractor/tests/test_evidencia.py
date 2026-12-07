@@ -11,7 +11,7 @@ from decimal import Decimal
 import pytest
 from PIL import Image
 
-from core.models import DNI, Evidencia, Sexo
+from core.models import DNI, Evidencia, Moneda, Sexo
 from extractor.documento import Documento, Pagina
 from extractor.evidencia import (
     Advertencia,
@@ -133,6 +133,44 @@ def test_enum_por_su_valor():
 
 def test_monto_con_separadores_argentinos():
     assert valor_respaldado(Decimal("1234567.89"), "Neto $ 1.234.567,89")
+
+
+def test_monto_entero_sin_centavos():
+    assert valor_respaldado(Decimal("500000.00"), "Neto $ 500.000")
+
+
+def test_monto_con_centavos_no_se_respalda_sin_ellos():
+    assert not valor_respaldado(Decimal("500000.50"), "Neto $ 500.000")
+
+
+@pytest.mark.parametrize("impreso", ["SEPTIEMBRE 2025", "Setiembre de 2025", "09/2025"])
+def test_periodo_liquidado(impreso):
+    assert valor_respaldado("2025-09", impreso)
+
+
+def test_otro_periodo_no_respalda():
+    assert not valor_respaldado("2025-09", "AGOSTO 2025")
+
+
+@pytest.mark.parametrize(
+    ("fecha", "impresa"),
+    [
+        (date(2025, 5, 17), "17 de mayo de 2025"),
+        (date(2024, 3, 1), "1° de marzo de 2024"),
+        (date(1990, 5, 17), "17.05.1990"),
+    ],
+)
+def test_fecha_en_letras_y_con_puntos(fecha, impresa):
+    assert valor_respaldado(fecha, impresa)
+
+
+def test_moneda_por_el_simbolo_del_monto():
+    assert valor_respaldado(Moneda.ARS, "$ 250.000")
+    assert valor_respaldado(Moneda.USD, "USD 18.000")
+
+
+def test_dolares_no_se_respaldan_con_pesos():
+    assert not valor_respaldado(Moneda.USD, "$ 250.000")
 
 
 def test_formas_impresas_devuelve_textos():

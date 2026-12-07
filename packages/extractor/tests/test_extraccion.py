@@ -18,16 +18,22 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
-from core.models import DNI
+from core.models import DNI, PolizaCaucion, ReciboSueldo, TituloPropiedad
 from extractor.documento import Documento, Pagina, cargar_documento
 from extractor.evidencia import CodigoAdvertencia
 from extractor.extraccion import (
     MAX_INTENTOS,
+    REGLAS_COMUNES,
     SYSTEM_DNI,
+    SYSTEMS,
     ExtraccionInvalida,
     bloques,
     describir_errores,
+    extraer_caucion,
     extraer_dni,
+    extraer_recibo,
+    extraer_tipo,
+    extraer_titulo,
 )
 from extractor.llm import LlmError
 
@@ -256,3 +262,72 @@ def test_dni_real_del_set_fotografiado():
     assert resultado.datos.numero == verdad.numero
     assert resultado.datos.apellido == verdad.apellido
     assert resultado.costo_usd < Decimal("0.01")
+
+
+# --- recibo, título y caución (paso 5) -----------------------------------------------------
+
+RECIBO = {
+    "empleador": "ACME SINTÉTICA S.A.",
+    "empleado": "GÓMEZ, ANA LAURA",
+    "periodo": "2025-09",
+    "remuneracion_bruta": "1500000.00",
+    "total_descuentos": "255000.00",
+    "neto": "1245000.00",
+    "periodo_evidencia": {"texto": "SEPTIEMBRE 2025", "pagina": 1},
+    "neto_evidencia": {"texto": "$ 1.245.000", "pagina": 1},
+}
+TITULO = {
+    "titular": "Ana Laura GÓMEZ",
+    "inmueble": "San Martín 1234, Mendoza",
+    "titular_dni": NUMERO,
+    "fecha_escritura": "2015-03-01",
+    "titular_dni_evidencia": {"texto": "30.123.456", "pagina": 1},
+    "fecha_escritura_evidencia": {"texto": "1° de marzo de 2015", "pagina": 1},
+}
+CAUCION = {
+    "aseguradora": "Seguros Sintéticos S.A.",
+    "tomador": "GÓMEZ, ANA LAURA",
+    "suma_asegurada": "18000",
+    "moneda": "USD",
+    "vigencia_hasta": "2027-06-30",
+    "suma_asegurada_evidencia": {"texto": "USD 18.000", "pagina": 1},
+    "moneda_evidencia": {"texto": "USD 18.000", "pagina": 1},
+    "vigencia_hasta_evidencia": {"texto": "30/06/2027", "pagina": 1},
+}
+
+
+@pytest.mark.parametrize(
+    ("extraer_fn", "modelo", "datos"),
+    [
+        (extraer_recibo, ReciboSueldo, RECIBO),
+        (extraer_titulo, TituloPropiedad, TITULO),
+        (extraer_caucion, PolizaCaucion, CAUCION),
+    ],
+)
+def test_extrae_cada_tipo_con_su_prompt(extraer_fn, modelo, datos):
+    client = cliente(json.dumps(datos))
+    resultado = extraer_fn(documento(), client, model=HAIKU)
+    assert isinstance(resultado.datos, modelo)
+    assert client.messages.calls[0]["system"] == SYSTEMS[modelo]
+    # Fotos sin capa de texto y citas coherentes con su valor: solo "no verificable".
+    assert {a.codigo for a in resultado.advertencias} == {
+        CodigoAdvertencia.EVIDENCIA_NO_VERIFICABLE
+    }
+
+
+def test_los_montos_quedan_como_decimal():
+    resultado = extraer_recibo(documento(), cliente(json.dumps(RECIBO)), model=HAIKU)
+    assert resultado.datos.neto == Decimal("1245000.00")
+
+
+@pytest.mark.parametrize("modelo", list(SYSTEMS))
+def test_todos_los_prompts_llevan_las_reglas_comunes(modelo):
+    # Las reglas de evidencia y de prompt injection valen para todos los documentos.
+    assert REGLAS_COMUNES in SYSTEMS[modelo]
+
+
+def test_un_tipo_sin_extractor_se_rechaza_antes_de_llamar():
+    client = cliente()
+    with pytest.raises(ValueError, match="sin extractor"):
+        extraer_tipo(documento(), Image.Image, client, model=HAIKU)  # type: ignore[type-var]
+    assert client.messages.calls == []

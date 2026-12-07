@@ -3,11 +3,13 @@
 No descargan el modelo de Hugging Face: los embeddings se reemplazan por un vectorizador falso.
 """
 
-import numpy as np
 import pytest
 
+# Antes que cualquier import del extra: sin él, el archivo se saltea en vez de romper la
+# colección de todo el paquete. numpy llega con scikit-learn, no es dependencia directa.
 pytest.importorskip("sklearn", reason="necesita el extra ml: uv sync --extra ml")
 
+import numpy as np  # noqa: E402
 from pdf_fixtures import image_pdf, text_pdf  # noqa: E402
 
 from core.models import TipoDocumento  # noqa: E402

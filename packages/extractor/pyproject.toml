@@ -25,6 +25,7 @@ clasificar-zero-shot-def = "extractor.cli:clasificar_zero_shot_def"
 clasificar-few-shot = "extractor.cli:clasificar_few_shot"
 clasificar-vectores = "extractor.cli:clasificar_vectores"
 comparar-clasificadores = "extractor.cli:comparar_clasificadores"
+extraer = "extractor.cli:extraer_cli"
 extraer-dni = "extractor.cli:extraer_dni_cli"
 
 [project.optional-dependencies]
